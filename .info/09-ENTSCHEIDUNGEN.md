@@ -51,3 +51,9 @@ Keine dieser offenen Fragen blockiert die Erstellung der Planung. Implementierun
 - ISO-Dateinamen: CARDINAL-OS-v0.1.3-dev-amd64.iso, danach CARDINAL-OS-v0.1.4-dev-amd64.iso usw.
 - Version im Banner, Bootmenue, ISO und Git-Tag aus VERSION.
 - Navy/Gold-Bootgrafik aus skalierbarer Geometrie und Text statt 480x360-WebP; Legacy BIOS bleibt kompatibel.
+
+## Setup preview
+- The setup console runs unprivileged in Python using existing renderer. No system config application or privileged service yet.
+- Only local live tty1 autostarts setup. No automatic console or live login newly enabled on installed system by this script.
+- WAN/LAN assigned by current interface name and observed MAC. WAN DHCP is planned; overlap checks only cover currently observed WAN IPv4. No guarantee against a future DHCP lease conflict.
+- Draft stored per-user (atomic JSON, mode 0600 on Linux). Not a persistent installed appliance config. No automatic partitioning or production changes.

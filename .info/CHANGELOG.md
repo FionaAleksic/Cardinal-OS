@@ -40,3 +40,10 @@
 - Numeric patch versioning as requested.
 - Boot image dimensions, hostname and version verified by build checks.
 - User confirmed previous branded release reached live console; this version requires new boot test.
+
+## v0.1.4-dev - 2026-12-07
+- CARDINAL SETUP and CARDINAL CONTROL local console with first-run wizard and draft-only workflow.
+- Ethernet NIC discovery, MAC binding, LAN addressing/DHCP pool checks, observed WAN overlap detection.
+- Atomic per-user JSON draft, confirmation and cancellation, read-only diagnostics, system info, config preview.
+- Automatic start restricted to live user on local tty1; return to shell and manual cardinal-console command.
+- No privileged network changes; ISO integration checks and expanded local tests.

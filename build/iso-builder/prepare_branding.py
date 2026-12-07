@@ -56,6 +56,7 @@ def prepare(repo, config, upstream=Path("/usr/share/live/build/bootloaders"), fo
     banner = (f"CARDINAL OS v{version} | Foundation\n"
               "Network Security Operating System\nControl. Protect. Maintain.\n"
               "Development image - isolated lab use only.\n"
+              "Run cardinal-console to open CARDINAL CONTROL.\n"
               "Run cardinal-network interfaces to list network devices.\n\n")
     for name in ("issue", "issue.net"):
         (root / "etc" / name).write_text(banner, encoding="utf-8")

@@ -1,0 +1,9 @@
+# Start setup only on the local live-image login console, never over SSH or on installed systems.
+if [ "$(id -un)" = user ] && [ -z "${SSH_CONNECTION:-}" ] && [ -t 0 ] && [ -t 1 ] &&
+   [ "$(tty 2>/dev/null)" = /dev/tty1 ] && [ -r /proc/cmdline ] &&
+   grep -Eq '(^|[[:space:]])boot=live([[:space:]]|$)' /proc/cmdline &&
+   [ -z "${CARDINAL_CONSOLE_STARTED:-}" ]; then
+    CARDINAL_CONSOLE_STARTED=1
+    export CARDINAL_CONSOLE_STARTED
+    /usr/local/bin/cardinal-console menu
+fi

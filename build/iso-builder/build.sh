@@ -22,6 +22,9 @@ lb config --mode debian --distribution trixie --architecture amd64 \
 cp -a "$repo/build/iso-builder/config/." config/
 python3 "$repo/build/iso-builder/prepare_branding.py" "$repo" "$work/config"
 install -Dm755 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/bin/cardinal-network
+install -Dm644 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_network.py
+install -Dm755 "$repo/cli/cardinal_console.py" config/includes.chroot/usr/local/bin/cardinal-console
+chmod 644 config/includes.chroot/etc/profile.d/90-cardinal-console.sh
 install -Dm644 "$repo/VERSION" config/includes.chroot/etc/cardinal/version
 chmod +x config/hooks/live/*.hook.chroot config/hooks/live/*.hook.binary
 lb build 2>&1 | tee "$out/build.log"
@@ -60,6 +63,17 @@ fi
 version="$(tr -d '\r\n' < "$repo/VERSION")"
 [[ "$(unsquashfs -cat "$squash" etc/cardinal/version)" == "$version" ]]
 unsquashfs -cat "$squash" etc/issue | grep -F "v$version"
+unsquashfs -cat "$squash" etc/issue | grep -F 'Run cardinal-console'
+for pair in   "usr/local/bin/cardinal-console:cli/cardinal_console.py"   "usr/local/lib/cardinal/cardinal_network.py:networking/cardinal_network.py"   "etc/profile.d/90-cardinal-console.sh:build/iso-builder/config/includes.chroot/etc/profile.d/90-cardinal-console.sh"; do
+  unsquashfs -cat "$squash" "${pair%%:*}" | cmp - "$repo/${pair#*:}"
+done
+mkdir -p "$work/verify/console"
+unsquashfs -cat "$squash" usr/local/bin/cardinal-console > "$work/verify/console/cardinal-console.py"
+unsquashfs -cat "$squash" usr/local/lib/cardinal/cardinal_network.py > "$work/verify/console/cardinal_network.py"
+python3 -m py_compile "$work/verify/console/cardinal-console.py" "$work/verify/console/cardinal_network.py"
+# Ensure the draft-only preview retains the existing no-forwarding and masked service defaults.
+unsquashfs -cat "$squash" etc/sysctl.d/90-cardinal-safe.conf | grep -Fx 'net.ipv4.ip_forward = 0'
+unsquashfs -cat "$squash" etc/sysctl.d/90-cardinal-safe.conf | grep -Fx 'net.ipv6.conf.all.forwarding = 0'
 cp "$repo/VERSION" "$out/VERSION"
 cp "$work/verify/grub.png" "$out/boot-preview.png"
 echo "ISO generated at $out/$name; branding and identity verified; boot and install tests still required."

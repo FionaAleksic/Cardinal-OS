@@ -46,3 +46,10 @@ NL0442 dev.1 live login confirmed by screenshot. Branding preview dev.2 implemen
 - New native 1600x1200 GRUB artwork, 640x480 BIOS version, firmware mode fallbacks; geometric reconstruction of approved look, not pixel-identical.
 - Hostname/OS-ID cardinal in image, boot arguments and live config. Version 0.1.3-dev.
 - CI checks verify actual embedded artwork resolution and filesystem identity. New ISO and runtime testing pending.
+
+## v0.1.4-dev - CARDINAL Setup
+- User confirmed v0.1.3-dev boot artwork looks good, hostname cardinal, automatic login and console start successful on NL0442.
+- Implemented local interactive console and first-run wizard: Ethernet interface inventory (name, MAC, carrier, observed IPv4), distinct WAN/LAN assignment, LAN IPv4 and DHCP pool validation, overlap detection against observed WAN, draft save with explicit confirmation, draft validation, read-only route/system diagnostics and rendered config preview.
+- No network activation, no forwarding or DHCP enabled. Draft lives at ~/.config/cardinal/draft.json and is volatile in ordinary live mode. No root privileges required; installer and persistent system config planned for next work.
+- Local tests cover invalid/missing/changed NICs, pool validation, overlap, save/cancel and discovery. Actual boot and interactive live setup in v0.1.4-dev pending.
+- No changes on NL0442 or existing networks. CI builds versioned prerelease.
