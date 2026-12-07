@@ -10,6 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install Pillow==11.3.0
       - run: python3 -m unittest discover -s tests -v
       - run: bash -n build/iso-builder/build.sh && sh -n build/iso-builder/config/hooks/live/0900-cardinal.hook.chroot
   iso:
@@ -46,6 +50,7 @@ jobs:
             build/output/SHA256SUMS
             build/output/VERSION
             build/output/boot-report.txt
+            build/output/boot-preview.png
             build/output/*.packages
           if-no-files-found: error
           retention-days: 7
@@ -91,8 +96,8 @@ jobs:
             exit 0
           fi
           gh release create "$tag" --target "$BUILD_SHA" --draft --prerelease \
-            --title "CARDINAL OS $tag - Branding Preview" \
-            --notes "Approved navy/gold boot artwork, live hostname and OS identity. Package presence, ISO checksum, boot catalog and branding checks passed. Prior dev.1 login confirmed; new boot and install require retest. Upstream installer and package provenance retained. Isolated lab only. Source commit: $BUILD_SHA"
-          gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION
+            --title "CARDINAL OS $tag - High Resolution Boot Preview" \
+            --notes "New resolution-independent navy/gold boot artwork, 1600x1200 GRUB PNG, legacy 640x480 ISOLINUX PNG, singular cardinal hostname and numeric patch versioning. ISO checksums, boot catalog, image dimensions and filesystem hostname verified. Prior live login confirmed on NL0442; new boot and install require retest. Upstream installer and package provenance retained. Isolated lab only. Source commit: $BUILD_SHA"
+          gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION boot-preview.png
           gh release edit "$tag" --draft=false --prerelease
           gh release view "$tag" --json url,isPrerelease,isDraft,assets

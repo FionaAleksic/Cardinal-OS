@@ -18,7 +18,7 @@ lb config --mode debian --distribution trixie --architecture amd64 \
   --debian-installer live --debian-installer-gui false \
   --archive-areas "main contrib non-free-firmware" \
   --iso-application "CARDINAL OS" --iso-volume "CARDINAL_OS_DEV" \
-  --bootappend-live "boot=live components hostname=cardinals quiet" --image-name cardinal --checksums sha256 --apt-recommends false
+  --bootappend-live "boot=live components hostname=cardinal quiet" --image-name cardinal --checksums sha256 --apt-recommends false
 cp -a "$repo/build/iso-builder/config/." config/
 python3 "$repo/build/iso-builder/prepare_branding.py" "$repo" "$work/config"
 install -Dm755 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/bin/cardinal-network
@@ -40,9 +40,26 @@ done
 cmp "$work/verify/grub.png" config/bootloaders/grub-pc/splash.png
 cmp "$work/verify/isolinux.png" config/bootloaders/syslinux_common/splash.png
 squash="$work/binary/live/filesystem.squashfs"
-unsquashfs -cat "$squash" etc/os-release | grep -Fx "ID=cardinals"
+unsquashfs -cat "$squash" etc/os-release | grep -Fx "ID=cardinal"
+[[ "$(unsquashfs -cat "$squash" etc/hostname)" == "cardinal" ]]
+unsquashfs -cat "$squash" etc/live/config.conf.d/10-cardinal.conf | grep -Fx "LIVE_HOSTNAME=cardinal"
+python3 - "$work/verify/grub.png" "$work/verify/isolinux.png" <<'PYIMAGE'
+import sys
+from PIL import Image
+for path, size in zip(sys.argv[1:], [(1600,1200),(640,480)]):
+    with Image.open(path) as im:
+        if im.size != size or im.mode != "RGB":
+            raise SystemExit(f"Unexpected boot image {path}: {im.size} {im.mode}")
+        im.verify()
+    print(f"Boot image verified: {path} {size}")
+PYIMAGE
+grep -Eq '(^|[[:space:]])hostname=cardinal([[:space:]]|$)' binary/boot/grub/grub.cfg
+if grep -R -n -E 'hostname=cardinals([[:space:]]|$)' binary/boot/grub --include='*.cfg'; then
+    echo 'Stale hostname in boot configuration' >&2; exit 1
+fi
 version="$(tr -d '\r\n' < "$repo/VERSION")"
 [[ "$(unsquashfs -cat "$squash" etc/cardinal/version)" == "$version" ]]
 unsquashfs -cat "$squash" etc/issue | grep -F "v$version"
 cp "$repo/VERSION" "$out/VERSION"
+cp "$work/verify/grub.png" "$out/boot-preview.png"
 echo "ISO generated at $out/$name; branding and identity verified; boot and install tests still required."

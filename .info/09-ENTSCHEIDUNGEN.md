@@ -40,7 +40,14 @@ Keine dieser offenen Fragen blockiert die Erstellung der Planung. Implementierun
 - Keine automatische Aktivierung von Forwarding/DHCP oder Schreibzugriffe auf Host-Netzwerk.
 
 ## Verbindliche Release-Versionierung (Fiona, 2026-12-07)
-- Jeder neu veroeffentlichte Build erhaelt eine neue, eindeutige SemVer-Version, auch bei reinen Bugfixes. Development-Reihenfolge: 0.1.0-dev, 0.1.0-dev.1, 0.1.0-dev.2 usw.; stabile Bugfixes erhoehen die Patch-Version.
+- Jeder neu veroeffentlichte Build erhaelt eine neue, eindeutige SemVer-Version, auch bei reinen Bugfixes. Ab v0.1.3-dev wird die numerische Patch-Version bei jedem Entwicklungsrelease erhoeht: 0.1.3-dev, 0.1.4-dev usw. Alte Tags bleiben unveraendert. Stabile Bugfixes erhoehen ebenfalls die Patch-Version.
 - Vor einem neuen Release VERSION, Konsolenbanner (/etc/issue), /etc/cardinal/version, ISO-Dateiname, Git-Tag und Release-Titel auf dieselbe neue Version abstimmen. Bootmenue, Installer und WebUI muessen nach ihrer Branding-Implementierung ebenfalls dieselbe Version anzeigen.
 - Bestehende veroeffentlichte Tags und ISO-Dateien niemals durch andere Builds ersetzen. SHA256SUMS pro Release bereitstellen.
 - Vor Publikation Version im Build und in den Release-Artefakten pruefen; bei Testfehlern die tatsaechlich eingebundene ISO anhand der SHA256-Pruefsumme identifizieren.
+
+
+## Versionierung und Branding - Fiona 2026-12-07
+- Hostname und OS-ID: cardinal (singular).
+- ISO-Dateinamen: CARDINAL-OS-v0.1.3-dev-amd64.iso, danach CARDINAL-OS-v0.1.4-dev-amd64.iso usw.
+- Version im Banner, Bootmenue, ISO und Git-Tag aus VERSION.
+- Navy/Gold-Bootgrafik aus skalierbarer Geometrie und Text statt 480x360-WebP; Legacy BIOS bleibt kompatibel.

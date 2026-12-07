@@ -37,3 +37,12 @@ Hyper-V-Labor mit R01, U01, C01 und zwei privaten Switches angelegt. ISO-Build a
 
 ## Branding preview
 NL0442 dev.1 live login confirmed by screenshot. Branding preview dev.2 implemented; CI and runtime retest pending. See 13-BRANDING.md.
+
+
+## v0.1.3-dev - NL0442 retest 2026-12-07
+- Screenshots confirm v0.1.0-dev.2 branded boot menu and successful live automatic login.
+- Reported issues: blurry/pixelated boot graphic, hostname cardinals instead of cardinal, old prerelease numbering.
+- Root cause of graphic quality: 480x360 WebP expanded to 800x600 in prior recipe.
+- New native 1600x1200 GRUB artwork, 640x480 BIOS version, firmware mode fallbacks; geometric reconstruction of approved look, not pixel-identical.
+- Hostname/OS-ID cardinal in image, boot arguments and live config. Version 0.1.3-dev.
+- CI checks verify actual embedded artwork resolution and filesystem identity. New ISO and runtime testing pending.

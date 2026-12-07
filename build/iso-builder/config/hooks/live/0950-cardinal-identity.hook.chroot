@@ -4,18 +4,18 @@ version="$(cat /etc/cardinal/version)"
 # Preserve upstream package identity and license files; replace only OS-facing identity.
 rm -f /etc/os-release
 cat > /etc/os-release <<EOF
-NAME="Cardinals OS"
-PRETTY_NAME="Cardinals OS v${version} (Foundation)"
-ID=cardinals
+NAME="CARDINAL OS"
+PRETTY_NAME="CARDINAL OS v${version} (Foundation)"
+ID=cardinal
 ID_LIKE=debian
 VERSION_ID="${version}"
 VERSION="${version} (Foundation)"
 VERSION_CODENAME=trixie
 EOF
-printf 'cardinals\n' > /etc/hostname
+printf 'cardinal\n' > /etc/hostname
 mkdir -p /etc/live/config.conf.d /etc/default/grub.d
-printf 'LIVE_HOSTNAME=cardinals\n' > /etc/live/config.conf.d/10-cardinals.conf
-printf 'GRUB_DISTRIBUTOR="Cardinals OS"\n' > /etc/default/grub.d/90-cardinals.cfg
+printf 'LIVE_HOSTNAME=cardinal\n' > /etc/live/config.conf.d/10-cardinal.conf
+printf 'GRUB_DISTRIBUTOR="CARDINAL OS"\n' > /etc/default/grub.d/90-cardinal.cfg
 cat > /etc/motd <<EOF
 CARDINAL OS v${version} | Foundation
 Control. Protect. Maintain.

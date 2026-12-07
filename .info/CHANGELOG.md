@@ -32,3 +32,11 @@
 
 ## v0.1.0-dev.2
 - Approved navy/gold boot menu artwork, versioned labels and OS identity, hostname, MOTD; release version now read from artifact VERSION.
+
+
+## v0.1.3-dev - 2026-12-07
+- Sharp navy/gold boot artwork rendered at native resolution, no compressed WebP enlargement.
+- Hostname and OS-ID changed to cardinal; product display name CARDINAL OS.
+- Numeric patch versioning as requested.
+- Boot image dimensions, hostname and version verified by build checks.
+- User confirmed previous branded release reached live console; this version requires new boot test.

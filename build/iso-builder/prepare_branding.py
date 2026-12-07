@@ -3,26 +3,20 @@
 import re
 import sys
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+import importlib.util
 
 def prepare(repo, config, upstream=Path("/usr/share/live/build/bootloaders"), font_path="/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
     version = (repo / "VERSION").read_text().strip()
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?", version):
         raise ValueError("Invalid release version")
-    art = repo / "branding" / "boot-menu.png"
-    if not art.is_file():
-        art = repo / "branding" / "boot-menu.webp"
-    source = Image.open(art).convert("RGB")
-    if source.width * 3 != source.height * 4:
-        raise ValueError("Boot image must have 4:3 aspect ratio")
-    for folder, size in (("grub-pc", (800, 600)), ("syslinux_common", (640, 480))):
+    spec = importlib.util.spec_from_file_location("cardinal_boot_art", repo / "branding/render_boot.py")
+    artwork = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(artwork)
+    source = artwork.render((1600, 1200), version, font_path)
+    for folder, size in (("grub-pc", (1600, 1200)), ("syslinux_common", (640, 480))):
         target = config / "bootloaders" / folder
         target.mkdir(parents=True, exist_ok=True)
-        im = source.resize(size, Image.Resampling.LANCZOS)
-        draw = ImageDraw.Draw(im)
-        font = ImageFont.truetype(font_path, round(size[1] * .023))
-        draw.text((size[0] / 2, size[1] * .487), f"v{version} | Foundation - lab preview",
-                  anchor="mm", font=font, fill="#E5E7EB")
+        im = source if size == source.size else artwork.render(size, version, font_path)
         im.save(target / "splash.png")
     # Keep upstream menu logic, font and keyboard instructions. Change only presentation.
     grub = config / "bootloaders/grub-pc/live-theme/theme.txt"
@@ -33,7 +27,17 @@ def prepare(repo, config, upstream=Path("/usr/share/live/build/bootloaders"), fo
     theme = theme.replace('item_color = "#a8a8a8"', 'item_color = "#E5E7EB"')
     theme = theme.replace('selected_item_color= "#ffffff"', 'selected_item_color= "#F2C878"')
     theme = theme.replace('fg_color = "#ffffff"', 'fg_color = "#DCAF64"')
+    theme = re.sub(r'^desktop-image-scale-method:.*$', '', theme, flags=re.M)
+    theme = 'desktop-image-scale-method: "stretch"\n' + theme
     grub.write_text(theme, encoding="utf-8")
+    # Prefer the source image's native mode, retain safe firmware fallbacks.
+    theme_cfg = (upstream / "grub-pc/theme.cfg").read_text()
+    mode = "1600x1200,1024x768,800x600,640x480,auto"
+    theme_cfg, count = re.subn(r'(?m)^([ \t]*set[ \t]+gfxmode=).+$',
+                               lambda m: m.group(1) + mode, theme_cfg)
+    if count == 0:
+        theme_cfg = f"set gfxmode={mode}\n" + theme_cfg
+    (config / "bootloaders/grub-pc/theme.cfg").write_text(theme_cfg, encoding="utf-8")
     sysmenu = config / "bootloaders/syslinux_common/stdmenu.cfg"
     text = (upstream / "syslinux_common/stdmenu.cfg").read_text()
     text = text.replace('#76a1d0ff', '#B0403020').replace('#ffdddd00', '#FFDCAF64')
