@@ -1,0 +1,3 @@
+# Foundation prerelease publication
+
+Tag v0.1.0-dev targets the actual ISO build commit cc0206f7b0eb36193d52935ba1f038b2cece03a0 (Actions run 47771534271). The private repository remains private. The separate publication workflow retrieves the original artifact, verifies SHA256 and BIOS/UEFI boot catalog, uploads the ISO and supporting files directly to a draft prerelease, and publishes only after successful upload. It refuses to overwrite an existing release. The ISO is a development preview, not a release-gate approval. Actual boot/install and router integration still need testing. Publication outcome must be verified via Actions and the release page.
