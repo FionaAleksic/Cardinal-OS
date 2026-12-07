@@ -30,3 +30,7 @@ Hyper-V-Labor mit R01, U01, C01 und zwei privaten Switches angelegt. ISO-Build a
 - Likely root cause: live-config recommends user-setup, absent from explicit package list while apt-recommends is disabled. Debian Live Manual confirms user-setup is needed for live user creation: https://live-team.pages.debian.net/live-manual/html/live-manual/customizing-package-installation.en.html
 - Fix: explicitly install user-setup and require it in built package manifest before publication. Version 0.1.0-dev.1 is separate from original release. Live credentials are for isolated live mode only, not production authentication.
 - CI build and prerelease publication configured; successful login and installation still require retest on NL0442. No changes made to NL0442 VM or production network.
+
+## NL0442 - Testbericht 2026-12-07
+- Screenshot mit v0.1.0-dev und Authentication failure erneut erhalten. Hyper-V-DVD verweist auf CARDINAL-OS-v0.1.0-dev-amd64.iso; SHA256 EA38F4E6CAA342B36E0D612BBC75AAB48B72EA11355B8EC55DCBBFC43639D501 entspricht eindeutig dem alten GitHub-Release.
+- v0.1.0-dev.1 ist veroeffentlicht und hat SHA256 5AF796D0194DC1C670E776730FCFACB2557785F6A69369FF17AA9449F895DF65. Live-Login-Test dieser Version weiterhin offen. Keine Aenderung an der VM vorgenommen.
