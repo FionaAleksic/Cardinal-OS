@@ -14,3 +14,4 @@ ca-certificates
 ethtool
 pciutils
 usbutils
+user-setup

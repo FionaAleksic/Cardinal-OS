@@ -22,3 +22,11 @@ Keine Linux-Distribution in WSL; lokale Debian-VM fehlt. Kein ISO-Artefakt, kein
 
 ## Lab / Build-Integration
 Hyper-V-Labor mit R01, U01, C01 und zwei privaten Switches angelegt. ISO-Build auf GitHub Actions fuer Feature-Branch-Pushes aktiviert. ISO-Ergebnis und Boot-Tests noch offen. Siehe 11-LAB.md.
+
+## NL0442 first boot test - 2026-12-07
+- User screenshot confirms ISO boot menu and kernel/userspace startup to custom CARDINAL OS console banner.
+- Original boot menu still uses Debian branding; customization pending.
+- Live session automatic login for user failed with Authentication failure.
+- Likely root cause: live-config recommends user-setup, absent from explicit package list while apt-recommends is disabled. Debian Live Manual confirms user-setup is needed for live user creation: https://live-team.pages.debian.net/live-manual/html/live-manual/customizing-package-installation.en.html
+- Fix: explicitly install user-setup and require it in built package manifest before publication. Version 0.1.0-dev.1 is separate from original release. Live credentials are for isolated live mode only, not production authentication.
+- CI build and prerelease publication configured; successful login and installation still require retest on NL0442. No changes made to NL0442 VM or production network.

@@ -36,6 +36,7 @@ jobs:
           sha256sum -c SHA256SUMS
           grep -Eq 'El Torito boot img.*BIOS' boot-report.txt
           grep -Eq 'El Torito boot img.*UEFI' boot-report.txt
+          grep -Eq '^user-setup[[:space:]]' cardinal-amd64.packages
       - name: Upload development ISO
         uses: actions/upload-artifact@v4
         with:
@@ -56,3 +57,40 @@ jobs:
           path: build/output/*.log
           if-no-files-found: warn
           retention-days: 7
+
+  prerelease:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/v0.1.0-foundation'
+    needs: iso
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cardinal-foundation-dev
+          path: release-assets
+      - name: Publish corrected development preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          tag=v0.1.0-dev.1
+          iso=CARDINAL-OS-v0.1.0-dev.1-amd64.iso
+          sha256sum -c SHA256SUMS
+          grep -Eq '^user-setup[[:space:]]' cardinal-amd64.packages
+          test -s "$iso"
+          test "$(stat -c %s "$iso")" -lt 2147483648
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo 'Prerelease already exists; not overwriting.'
+            exit 0
+          fi
+          gh release create "$tag" --target "$BUILD_SHA" --draft --prerelease \
+            --title "CARDINAL OS v0.1.0-dev.1 - Live Login Fix" \
+            --notes "Adds the missing Debian user-setup package for live user initialization. Package presence, ISO checksum and boot catalog verified by CI. Live login and installation still require testing. Isolated lab only. Source commit: $BUILD_SHA"
+          gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages
+          gh release edit "$tag" --draft=false --prerelease
+          gh release view "$tag" --json url,isPrerelease,isDraft,assets
