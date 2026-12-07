@@ -34,3 +34,6 @@ Hyper-V-Labor mit R01, U01, C01 und zwei privaten Switches angelegt. ISO-Build a
 ## NL0442 - Testbericht 2026-12-07
 - Screenshot mit v0.1.0-dev und Authentication failure erneut erhalten. Hyper-V-DVD verweist auf CARDINAL-OS-v0.1.0-dev-amd64.iso; SHA256 EA38F4E6CAA342B36E0D612BBC75AAB48B72EA11355B8EC55DCBBFC43639D501 entspricht eindeutig dem alten GitHub-Release.
 - v0.1.0-dev.1 ist veroeffentlicht und hat SHA256 5AF796D0194DC1C670E776730FCFACB2557785F6A69369FF17AA9449F895DF65. Live-Login-Test dieser Version weiterhin offen. Keine Aenderung an der VM vorgenommen.
+
+## Branding preview
+NL0442 dev.1 live login confirmed by screenshot. Branding preview dev.2 implemented; CI and runtime retest pending. See 13-BRANDING.md.

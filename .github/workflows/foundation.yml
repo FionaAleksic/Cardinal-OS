@@ -26,7 +26,7 @@ jobs:
           docker run --rm --privileged -v "$PWD:/src" debian:13 bash -ec '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update
-            apt-get install -y --no-install-recommends live-build debootstrap xorriso ca-certificates debian-archive-keyring wget rsync cpio file
+            apt-get install -y --no-install-recommends live-build debootstrap xorriso ca-certificates debian-archive-keyring wget rsync cpio file python3-pil fonts-dejavu-core squashfs-tools
             lb --version
             bash /src/build/iso-builder/build.sh
           ' 2>&1 | tee build/output/ci-build.log
@@ -44,6 +44,7 @@ jobs:
           path: |
             build/output/*.iso
             build/output/SHA256SUMS
+            build/output/VERSION
             build/output/boot-report.txt
             build/output/*.packages
           if-no-files-found: error
@@ -69,7 +70,7 @@ jobs:
         with:
           name: cardinal-foundation-dev
           path: release-assets
-      - name: Publish corrected development preview
+      - name: Publish versioned development preview
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -78,8 +79,9 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          tag=v0.1.0-dev.1
-          iso=CARDINAL-OS-v0.1.0-dev.1-amd64.iso
+          version="$(tr -d '\r\n' < VERSION)"
+          tag="v$version"
+          iso="CARDINAL-OS-$tag-amd64.iso"
           sha256sum -c SHA256SUMS
           grep -Eq '^user-setup[[:space:]]' cardinal-amd64.packages
           test -s "$iso"
@@ -89,8 +91,8 @@ jobs:
             exit 0
           fi
           gh release create "$tag" --target "$BUILD_SHA" --draft --prerelease \
-            --title "CARDINAL OS v0.1.0-dev.1 - Live Login Fix" \
-            --notes "Adds the missing Debian user-setup package for live user initialization. Package presence, ISO checksum and boot catalog verified by CI. Live login and installation still require testing. Isolated lab only. Source commit: $BUILD_SHA"
-          gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages
+            --title "CARDINAL OS $tag - Branding Preview" \
+            --notes "Approved navy/gold boot artwork, live hostname and OS identity. Package presence, ISO checksum, boot catalog and branding checks passed. Prior dev.1 login confirmed; new boot and install require retest. Upstream installer and package provenance retained. Isolated lab only. Source commit: $BUILD_SHA"
+          gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION
           gh release edit "$tag" --draft=false --prerelease
           gh release view "$tag" --json url,isPrerelease,isDraft,assets

@@ -8,7 +8,7 @@ if [[ $EUID -ne 0 || "$(uname -m)" != x86_64 ]]; then
 fi
 . /etc/os-release
 [[ "$ID" == debian && "$VERSION_ID" == 13 ]] || { echo 'Debian 13 required' >&2; exit 1; }
-for cmd in lb debootstrap xorriso sha256sum; do command -v "$cmd" >/dev/null; done
+for cmd in lb debootstrap xorriso sha256sum python3 unsquashfs; do command -v "$cmd" >/dev/null; done
 mkdir -p "$out" "$repo/build/cache"
 work="$(mktemp -d "$repo/build/cache/iso.XXXXXXXX")"
 echo "Build workspace: $work"
@@ -18,11 +18,12 @@ lb config --mode debian --distribution trixie --architecture amd64 \
   --debian-installer live --debian-installer-gui false \
   --archive-areas "main contrib non-free-firmware" \
   --iso-application "CARDINAL OS" --iso-volume "CARDINAL_OS_DEV" \
-  --image-name cardinal --checksums sha256 --apt-recommends false
+  --bootappend-live "boot=live components hostname=cardinals quiet" --image-name cardinal --checksums sha256 --apt-recommends false
 cp -a "$repo/build/iso-builder/config/." config/
+python3 "$repo/build/iso-builder/prepare_branding.py" "$repo" "$work/config"
 install -Dm755 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/bin/cardinal-network
 install -Dm644 "$repo/VERSION" config/includes.chroot/etc/cardinal/version
-chmod +x config/hooks/live/*.hook.chroot
+chmod +x config/hooks/live/*.hook.chroot config/hooks/live/*.hook.binary
 lb build 2>&1 | tee "$out/build.log"
 shopt -s nullglob
 images=(*.iso)
@@ -32,4 +33,16 @@ install -m644 "${images[0]}" "$out/$name"
 (cd "$out" && sha256sum "$name" > SHA256SUMS)
 xorriso -indev "$out/$name" -report_el_torito plain > "$out/boot-report.txt" 2>&1
 for manifest in *.packages; do cp "$manifest" "$out/"; done
-echo "ISO generated at $out/$name; boot and install tests still required."
+mkdir -p "$work/verify"
+for path in boot/grub isolinux; do
+  xorriso -osirrox on -indev "$out/$name" -extract "/$path/splash.png" "$work/verify/$(basename "$path").png"
+done
+cmp "$work/verify/grub.png" config/bootloaders/grub-pc/splash.png
+cmp "$work/verify/isolinux.png" config/bootloaders/syslinux_common/splash.png
+squash="$work/binary/live/filesystem.squashfs"
+unsquashfs -cat "$squash" etc/os-release | grep -Fx "ID=cardinals"
+version="$(tr -d '\r\n' < "$repo/VERSION")"
+[[ "$(unsquashfs -cat "$squash" etc/cardinal/version)" == "$version" ]]
+unsquashfs -cat "$squash" etc/issue | grep -F "v$version"
+cp "$repo/VERSION" "$out/VERSION"
+echo "ISO generated at $out/$name; branding and identity verified; boot and install tests still required."

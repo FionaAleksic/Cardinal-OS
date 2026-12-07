@@ -29,3 +29,6 @@
 
 ## v0.1.0-dev.1
 - Fix missing user-setup for live login; manifest gate and separate prerelease job. Boot to console confirmed on NL0442 for original dev image; login retest pending.
+
+## v0.1.0-dev.2
+- Approved navy/gold boot menu artwork, versioned labels and OS identity, hostname, MOTD; release version now read from artifact VERSION.

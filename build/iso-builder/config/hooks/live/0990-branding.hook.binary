@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+# The binary stage invokes this from the binary directory before checksums.
+test -s boot/grub/splash.png
+test -s isolinux/splash.png
+# Generated GRUB entries are named by live-build itself.
+sed -i 's/"Live system /"CARDINAL OS Live /g' boot/grub/grub.cfg
+grep -q 'CARDINAL OS Live' boot/grub/grub.cfg

@@ -5,3 +5,7 @@
 *.service text eol=lf
 *.network text eol=lf
 *.yml text eol=lf
+*.hook.binary text eol=lf
+VERSION text eol=lf
+*.png binary
+*.webp binary
