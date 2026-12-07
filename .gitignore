@@ -1,0 +1,46 @@
+# Build artifacts / VM disks
+*.iso
+*.img
+*.qcow2
+*.vhd
+*.vhdx
+*.vmdk
+*.ova
+*.raw
+*.deb
+/releases/
+/build/output/
+/build/cache/
+/build/iso-builder/.build/
+/build/iso-builder/binary/
+/build/iso-builder/chroot/
+/build/iso-builder/cache/
+/target/
+**/target/
+node_modules/
+dist/
+*.log
+*.tmp
+
+# Local settings and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+secrets/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
