@@ -51,6 +51,8 @@ jobs:
             build/output/VERSION
             build/output/boot-report.txt
             build/output/boot-preview.png
+            build/output/installer-banner.png
+            build/output/installer-report.txt
             build/output/*.packages
           if-no-files-found: error
           retention-days: 7
@@ -96,8 +98,8 @@ jobs:
             exit 0
           fi
           gh release create "$tag" --target "$BUILD_SHA" --draft --prerelease \
-            --title "CARDINAL OS $tag - CARDINAL Setup Preview" \
-            --notes "Local setup wizard and management console: discover Ethernet NICs, select WAN/LAN, validate IPv4 and DHCP pool, save per-user draft, read-only diagnostics and rendered service configuration preview. Autostart only on live tty1. No network settings applied; no production routing or DHCP. Prior v0.1.3-dev live boot and branding confirmed on NL0442. New console runtime and installation require retest. Isolated lab only. Source commit: $BUILD_SHA"
-          gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION boot-preview.png
+            --title "CARDINAL OS $tag - CARDINAL Graphical Installer Preview" \
+            --notes "Graphical GTK installer now the primary Install CARDINAL OS option, with native 800x75 navy/gold versioned header, themed controls, and mouse/keyboard support. Existing installer engine, manual disk selection, account/password prompts, high-contrast and text fallback retained. Live setup console retained; no network activation. Installer branding verified in final ISO initrd; actual GUI and disk installation/reboot require Hyper-V testing. Isolated lab only. Source commit: $BUILD_SHA"
+          gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION boot-preview.png installer-banner.png installer-report.txt
           gh release edit "$tag" --draft=false --prerelease
           gh release view "$tag" --json url,isPrerelease,isDraft,assets

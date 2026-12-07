@@ -8,19 +8,20 @@ if [[ $EUID -ne 0 || "$(uname -m)" != x86_64 ]]; then
 fi
 . /etc/os-release
 [[ "$ID" == debian && "$VERSION_ID" == 13 ]] || { echo 'Debian 13 required' >&2; exit 1; }
-for cmd in lb debootstrap xorriso sha256sum python3 unsquashfs; do command -v "$cmd" >/dev/null; done
+for cmd in lb debootstrap xorriso sha256sum python3 unsquashfs cpio gzip; do command -v "$cmd" >/dev/null; done
 mkdir -p "$out" "$repo/build/cache"
 work="$(mktemp -d "$repo/build/cache/iso.XXXXXXXX")"
 echo "Build workspace: $work"
 cd "$work"
 lb config --mode debian --distribution trixie --architecture amd64 \
   --binary-image iso-hybrid --bootloaders "syslinux grub-efi" \
-  --debian-installer live --debian-installer-gui false \
+  --debian-installer live --debian-installer-gui true \
   --archive-areas "main contrib non-free-firmware" \
   --iso-application "CARDINAL OS" --iso-volume "CARDINAL_OS_DEV" \
   --bootappend-live "boot=live components hostname=cardinal quiet" --image-name cardinal --checksums sha256 --apt-recommends false
 cp -a "$repo/build/iso-builder/config/." config/
 python3 "$repo/build/iso-builder/prepare_branding.py" "$repo" "$work/config"
+python3 "$repo/branding/render_installer.py" --prepare "$work/config"
 install -Dm755 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/bin/cardinal-network
 install -Dm644 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_network.py
 install -Dm755 "$repo/cli/cardinal_console.py" config/includes.chroot/usr/local/bin/cardinal-console
@@ -74,6 +75,26 @@ python3 -m py_compile "$work/verify/console/cardinal-console.py" "$work/verify/c
 # Ensure the draft-only preview retains the existing no-forwarding and masked service defaults.
 unsquashfs -cat "$squash" etc/sysctl.d/90-cardinal-safe.conf | grep -Fx 'net.ipv4.ip_forward = 0'
 unsquashfs -cat "$squash" etc/sysctl.d/90-cardinal-safe.conf | grep -Fx 'net.ipv6.conf.all.forwarding = 0'
+# Verify the real graphical installer contained in the final ISO (not the live filesystem).
+xorriso -osirrox on -indev "$out/$name" -extract /install/gtk/initrd.gz "$work/verify/gtk-initrd.gz"
+xorriso -osirrox on -indev "$out/$name" -extract /install/gtk/vmlinuz "$work/verify/gtk-vmlinuz"
+xorriso -osirrox on -indev "$out/$name" -extract /boot/grub/grub.cfg "$work/verify/grub.cfg"
+test -s "$work/verify/gtk-vmlinuz"
+grep -F '/install/gtk/initrd.gz' "$work/verify/grub.cfg"
+grep -F 'Install CARDINAL OS (graphical)' "$work/verify/grub.cfg"
+grep -F '/install/initrd.gz' "$work/verify/grub.cfg"
+mkdir -p "$work/verify/gtk"
+(
+  cd "$work/verify/gtk"
+  gzip -dc ../gtk-initrd.gz | cpio -id --quiet --no-absolute-filenames
+)
+for asset in usr/share/graphics/logo_debian.png usr/share/graphics/logo_debian_dark.png usr/share/graphics/logo_debian.ini usr/share/themes/Clearlooks/gtk-2.0/gtkrc; do
+  cmp "$work/verify/gtk/$asset" "$work/config/includes.installer/$asset"
+done
+test -s "$work/verify/gtk/usr/share/graphics/logo_installer.png"
+test -s "$work/verify/gtk/usr/share/themes/dark/gtk-2.0/gtkrc"
+cp "$work/verify/gtk/usr/share/graphics/logo_debian.png" "$out/installer-banner.png"
+printf '%s\n' "Graphical installer kernel/initrd present; CARDINAL banner and GTK theme verified; text fallback and accessibility theme present." > "$out/installer-report.txt"
 cp "$repo/VERSION" "$out/VERSION"
 cp "$work/verify/grub.png" "$out/boot-preview.png"
 echo "ISO generated at $out/$name; branding and identity verified; boot and install tests still required."

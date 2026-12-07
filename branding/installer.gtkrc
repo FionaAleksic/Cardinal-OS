@@ -1,0 +1,56 @@
+# CARDINAL OS installer palette. GTK 2, using the existing Clearlooks engine.
+style "cardinal-base"
+{
+    GtkWidget::focus-line-width = 2
+    GtkWidget::focus-padding = 2
+    GtkRange::slider_width = 16
+    GtkScrollbar::min_slider_length = 30
+    GtkCheckButton::indicator_size = 16
+    GtkTreeView::expander_size = 14
+    GtkEntry::cursor_color = "#F2C878"
+    xthickness = 2
+    ythickness = 2
+
+    fg[NORMAL] = "#E5E7EB"
+    fg[PRELIGHT] = "#FFFFFF"
+    fg[ACTIVE] = "#101722"
+    fg[SELECTED] = "#101722"
+    fg[INSENSITIVE] = "#8290A2"
+
+    text[NORMAL] = "#E5E7EB"
+    text[PRELIGHT] = "#FFFFFF"
+    text[ACTIVE] = "#101722"
+    text[SELECTED] = "#101722"
+    text[INSENSITIVE] = "#8290A2"
+
+    bg[NORMAL] = "#101B2A"
+    bg[PRELIGHT] = "#30445C"
+    bg[ACTIVE] = "#CBA25F"
+    bg[SELECTED] = "#DCAF64"
+    bg[INSENSITIVE] = "#202C3A"
+
+    base[NORMAL] = "#0A111C"
+    base[PRELIGHT] = "#30445C"
+    base[ACTIVE] = "#CBA25F"
+    base[SELECTED] = "#DCAF64"
+    base[INSENSITIVE] = "#202C3A"
+    engine "clearlooks"
+    {
+        animation = FALSE
+    }
+}
+style "cardinal-button" = "cardinal-base"
+{
+    xthickness = 5
+    ythickness = 4
+    bg[NORMAL] = "#24364B"
+    bg[PRELIGHT] = "#40566E"
+}
+style "cardinal-progress" = "cardinal-base"
+{
+    bg[SELECTED] = "#DCAF64"
+    fg[PRELIGHT] = "#101722"
+}
+class "GtkWidget" style "cardinal-base"
+class "GtkButton" style "cardinal-button"
+class "GtkProgressBar" style "cardinal-progress"

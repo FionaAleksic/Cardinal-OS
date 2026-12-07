@@ -57,3 +57,8 @@ Keine dieser offenen Fragen blockiert die Erstellung der Planung. Implementierun
 - Only local live tty1 autostarts setup. No automatic console or live login newly enabled on installed system by this script.
 - WAN/LAN assigned by current interface name and observed MAC. WAN DHCP is planned; overlap checks only cover currently observed WAN IPv4. No guarantee against a future DHCP lease conflict.
 - Draft stored per-user (atomic JSON, mode 0600 on Linux). Not a persistent installed appliance config. No automatic partitioning or production changes.
+
+## Graphical installer preview
+- Retain Debian Installer live backend, enable upstream graphical GTK frontend and brand its initrd via live-build includes.installer. No new disk partitioner.
+- Keep upstream dark accessibility theme; use navy/gold replacement for the standard Clearlooks palette. Header is original CARDINAL artwork with dynamic version, not a fake screenshot.
+- Preserve all normal destructive-operation confirmation and account/password prompts; no unattended installation. No installed-system validation claim until actual reboot test.

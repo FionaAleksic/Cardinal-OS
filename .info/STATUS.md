@@ -53,3 +53,9 @@ NL0442 dev.1 live login confirmed by screenshot. Branding preview dev.2 implemen
 - No network activation, no forwarding or DHCP enabled. Draft lives at ~/.config/cardinal/draft.json and is volatile in ordinary live mode. No root privileges required; installer and persistent system config planned for next work.
 - Local tests cover invalid/missing/changed NICs, pool validation, overlap, save/cancel and discovery. Actual boot and interactive live setup in v0.1.4-dev pending.
 - No changes on NL0442 or existing networks. CI builds versioned prerelease.
+
+## v0.1.5-dev - Graphical installer
+- NL0442 screenshot shows the previous text Debian Installer language screen. User requests a graphical installer consistent with CARDINAL.
+- Primary installer entry now uses the real graphical GTK Debian Installer, branded navy/gold with a versioned 800x75 native banner. Custom Clearlooks GTK 2 palette; existing dark accessibility theme and text fallback retained.
+- Uses upstream Debian Installer disk/partition and user account workflow. No automatic disk selection, formatting, password preseeding or routing changes. Live console remains unchanged.
+- Actual final ISO graphical initrd is inspected by CI for assets, graphical kernel and boot menu entry. Runtime GUI, installation to disk, installed-system account and reboot remain to be tested.

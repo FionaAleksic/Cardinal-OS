@@ -47,3 +47,10 @@
 - Atomic per-user JSON draft, confirmation and cancellation, read-only diagnostics, system info, config preview.
 - Automatic start restricted to live user on local tty1; return to shell and manual cardinal-console command.
 - No privileged network changes; ISO integration checks and expanded local tests.
+
+## v0.1.5-dev - 2026-12-07
+- Enable actual graphical Debian Installer as default install entry.
+- CARDINAL OS versioned header, gold accent and dark navy GTK theme; native 800x75 asset rendered with supersampling.
+- Preserve upstream partitioning, locale, accessibility, credentials and text fallback.
+- Verify embedded installer assets in final ISO; publish banner and verification report.
+- Full installation and reboot tests still pending.

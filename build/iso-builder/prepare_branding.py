@@ -51,6 +51,15 @@ def prepare(repo, config, upstream=Path("/usr/share/live/build/bootloaders"), fo
             content = content.replace("Start installer", "Install CARDINAL OS").replace("Boot menu", "CARDINAL OS")
             content = content.replace("Live system", "CARDINAL OS Live")
             (config / "bootloaders" / folder / name).write_text(content, encoding="utf-8")
+    # The primary installer must launch the actual graphical initrd.
+    for folder, name in (("grub-pc", "install_start_gui.cfg"),
+                         ("syslinux_common", "install_gui.cfg")):
+        content = (upstream / folder / name).read_text()
+        if folder == "grub-pc":
+            content = content.replace("'Start installer'", "'Install CARDINAL OS (graphical)'")
+        else:
+            content = content.replace("Start ^installer", "Install ^CARDINAL OS (graphical)")
+        (config / "bootloaders" / folder / name).write_text(content, encoding="utf-8")
     root = config / "includes.chroot"
     (root / "etc").mkdir(parents=True, exist_ok=True)
     banner = (f"CARDINAL OS v{version} | Foundation\n"
