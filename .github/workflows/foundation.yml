@@ -13,7 +13,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -v
       - run: bash -n build/iso-builder/build.sh && sh -n build/iso-builder/config/hooks/live/0900-cardinal.hook.chroot
   iso:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/v0.1.0-foundation')
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -21,14 +21,38 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build in disposable Debian 13 container
         run: |
+          set -o pipefail
+          mkdir -p build/output
           docker run --rm --privileged -v "$PWD:/src" debian:13 bash -ec '
+            export DEBIAN_FRONTEND=noninteractive
             apt-get update
-            apt-get install -y --no-install-recommends live-build debootstrap xorriso ca-certificates debian-archive-keyring
+            apt-get install -y --no-install-recommends live-build debootstrap xorriso ca-certificates debian-archive-keyring wget rsync cpio file
+            lb --version
             bash /src/build/iso-builder/build.sh
-          '
+          ' 2>&1 | tee build/output/ci-build.log
+      - name: Verify development image and boot catalog
+        run: |
+          cd build/output
+          sha256sum -c SHA256SUMS
+          grep -Eq 'El Torito boot img.*BIOS' boot-report.txt
+          grep -Eq 'El Torito boot img.*UEFI' boot-report.txt
       - name: Upload development ISO
         uses: actions/upload-artifact@v4
         with:
           name: cardinal-foundation-dev
-          path: build/output/
+          path: |
+            build/output/*.iso
+            build/output/SHA256SUMS
+            build/output/boot-report.txt
+            build/output/*.packages
           if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cardinal-build-logs
+          path: build/output/*.log
+          if-no-files-found: warn
+          retention-days: 7

@@ -19,3 +19,6 @@ Linux-Build/CI ausführen, ISO- und Installerfehler beheben, isolierte Hyper-V-T
 
 ## Risiken / Blocker
 Keine Linux-Distribution in WSL; lokale Debian-VM fehlt. Kein ISO-Artefakt, keine Ventoy-Freigabe. Die erzeugten Konfigurationen werden noch nicht von nftables/Kea im Zielsystem geprüft. Keine produktive Netzwerkkonfiguration verändert. Details: 10-BUILD-DEV.md.
+
+## Lab / Build-Integration
+Hyper-V-Labor mit R01, U01, C01 und zwei privaten Switches angelegt. ISO-Build auf GitHub Actions fuer Feature-Branch-Pushes aktiviert. ISO-Ergebnis und Boot-Tests noch offen. Siehe 11-LAB.md.

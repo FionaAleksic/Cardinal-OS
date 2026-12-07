@@ -24,3 +24,5 @@
 - Offline-Netzwerk-Renderer mit WAN/LAN-, DHCP-, NAT- und Firewall-Konfiguration implementiert.
 - 3 Unit-Test-Methoden und Shell-Syntaxpruefungen lokal erfolgreich.
 - GitHub Actions fuer Tests und manuellen ISO-Build vorbereitet. Keine ISO oder produktionsreife Funktionen freigegeben.
+
+- Isoliertes Hyper-V-Labor erstellt; ISO-CI mit SHA256-/Bootkatalogpruefung und separatem Log-Artefakt erweitert.

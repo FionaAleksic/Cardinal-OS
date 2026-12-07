@@ -48,3 +48,6 @@ Thumbs.db
 # Python test cache
 __pycache__/
 *.py[cod]
+
+# Local Hyper-V lab
+/build/lab/
