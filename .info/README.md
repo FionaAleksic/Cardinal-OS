@@ -39,3 +39,7 @@ Eine bootfähige ISO, die beispielsweise über Ventoy gestartet und auf eine lok
 - Quellcode, Build-Rezepte, Tests und .info versionieren; ISO/VM-Dateien, Secrets und Build-Caches ausschließen.
 - Nach jedem abgeschlossenen Paket relevante Dateien gezielt stagen, Diff prüfen, aussagekräftig committen und pushen. Release-Tags erst nach bestandenem Release-Gate setzen; ISO und Prüfsummen als Release-Artefakte verwalten (bei Größenlimits geeigneten Artefaktspeicher nutzen).
 - Keine ungeprüften Branches oder fremden Änderungen überschreiben; Konflikte nachvollziehbar lösen.
+
+
+## Foundation-Implementierung
+Siehe [10-BUILD-DEV.md](10-BUILD-DEV.md) fuer Build-Rezept, Testkommandos und Einschraenkungen. Aktueller Stand: v0.1.0-dev.

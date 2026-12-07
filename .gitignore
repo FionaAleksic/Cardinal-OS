@@ -44,3 +44,7 @@ secrets/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Python test cache
+__pycache__/
+*.py[cod]

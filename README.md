@@ -18,3 +18,7 @@ Alle Entwicklungsinformationen befinden sich in [`.info/README.md`](.info/README
 ## Entwicklung
 
 Änderungen in kleinen nachvollziehbaren Commits erfassen, vor Integration testen, Dokumentation aktualisieren und keine Zugangsdaten oder generierten ISO-Dateien committen. Releases erhalten nach erfolgreicher Prüfung versionierte ISO-Artefakte und Prüfsummen.
+
+
+## v0.1.0-dev
+Die Foundation-Implementierung hat begonnen. Build-Rezept und Offline-Netzwerk-Renderer sind vorhanden. Details in [.info/10-BUILD-DEV.md](.info/10-BUILD-DEV.md). Noch keine getestete ISO und kein produktiv nutzbarer Router.

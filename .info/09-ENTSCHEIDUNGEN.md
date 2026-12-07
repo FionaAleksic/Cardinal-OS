@@ -31,3 +31,10 @@ Keine dieser offenen Fragen blockiert die Erstellung der Planung. Implementierun
 - Vorhandenes privates Repository FionaAleksic/Cardinals-OS wird verwendet; Schreibweise des Repository-Namens bleibt unverändert, Produktname bleibt CARDINAL OS.
 - Lokaler Arbeitsordner mit origin/main verbunden; bestehender Initial-Commit erhalten.
 - Git-Workflow und Ausschlussregeln für Build-Artefakte/Secrets dokumentiert.
+
+
+## Foundation-Prototyp - 2026-12-07
+- Debian live-build mit live-installer statt eigenem Partitionierer als erster Ansatz.
+- Vorlaeufiger Python-Renderer zur plattformunabhaengigen Validierung; Rust/Axum bleibt Produktionsziel.
+- GitHub Actions als zusaetzliche isolierte Build-Option; Linux-VM bleibt fuer Integrationstests vorgesehen.
+- Keine automatische Aktivierung von Forwarding/DHCP oder Schreibzugriffe auf Host-Netzwerk.

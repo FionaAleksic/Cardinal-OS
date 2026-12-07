@@ -16,3 +16,11 @@
 ### Versionsverwaltung
 - Bestehendes privates GitHub-Repository FionaAleksic/Cardinals-OS mit lokalem Arbeitsordner verbunden.
 - Git-Workflow, Root-README und .gitignore ergänzt.
+
+
+## v0.1.0-dev - 2026-12-07
+- Host- und Repository-Pruefung; Feature-Branch erstellt.
+- Debian-live-build-Rezept mit Installer, Paketliste und Sicherheitsdefaults erstellt.
+- Offline-Netzwerk-Renderer mit WAN/LAN-, DHCP-, NAT- und Firewall-Konfiguration implementiert.
+- 3 Unit-Test-Methoden und Shell-Syntaxpruefungen lokal erfolgreich.
+- GitHub Actions fuer Tests und manuellen ISO-Build vorbereitet. Keine ISO oder produktionsreife Funktionen freigegeben.

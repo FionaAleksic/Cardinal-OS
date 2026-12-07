@@ -1,0 +1,34 @@
+name: Foundation
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests -v
+      - run: bash -n build/iso-builder/build.sh && sh -n build/iso-builder/config/hooks/live/0900-cardinal.hook.chroot
+  iso:
+    if: github.event_name == 'workflow_dispatch'
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build in disposable Debian 13 container
+        run: |
+          docker run --rm --privileged -v "$PWD:/src" debian:13 bash -ec '
+            apt-get update
+            apt-get install -y --no-install-recommends live-build debootstrap xorriso ca-certificates debian-archive-keyring
+            bash /src/build/iso-builder/build.sh
+          '
+      - name: Upload development ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: cardinal-foundation-dev
+          path: build/output/
+          if-no-files-found: error

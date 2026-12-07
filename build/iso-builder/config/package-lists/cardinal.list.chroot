@@ -1,0 +1,16 @@
+linux-image-amd64
+live-boot
+live-config
+live-config-systemd
+systemd-sysv
+systemd-resolved
+sudo
+iproute2
+iputils-ping
+nftables
+kea-dhcp4-server
+python3
+ca-certificates
+ethtool
+pciutils
+usbutils

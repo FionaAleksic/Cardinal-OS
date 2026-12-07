@@ -1,30 +1,21 @@
 # Entwicklungsstatus
 
 **Stand:** 2026-12-07
-**Version:** v0.1.0 – Foundation (geplant)
-**Phase:** Projektinitialisierung / Dokumentation
+**Version:** v0.1.0-dev - Foundation
+**Phase:** P01/P02/P03 begonnen, keine Releasefreigabe.
 
-| Bereich | Status |
+| Paket | Status |
 |---|---|
-| Name und Ziel | Festgelegt |
-| Arbeitsordner FIONA | Erstellt |
-| .info | Erstellt |
-| Architektur und Roadmap | Entwurf dokumentiert |
-| Entwicklungsumgebung | Nicht geprüft |
-| Quellcode | Noch nicht implementiert |
-| ISO / Installer | Noch nicht gebaut |
-| Tests | Noch nicht ausgeführt |
+| P01 Entwicklungsumgebung | Host und Git geprüft, Linux-VM und Rust fehlen |
+| P02 Basissystem | Build-Rezept und Installer-Integration vorbereitet; ISO noch nicht gebaut |
+| P03 Netzwerkkern | Offline-Renderer und Link-Discovery implementiert; noch kein aktiver Router |
+| P04 Firewall | nftables-Entwurf mit Default-Deny/NAT; Apply und Rollback fehlen |
+| P05 Core und WebUI | Offen |
+| P06 Konsole | Read-only CLI-Prototyp; weitere Funktionen offen |
+| P07 Integration | 3 lokale Unit-Test-Methoden bestanden (inkl. 12 ungültiger Varianten); Bash-Syntax beider Skripte bestanden; keine Linux-/Boot-Tests |
 
-## Nächster Schritt
-P01 aus 04-FOUNDATION.md: Host-Ressourcen, Virtualisierung und Build-Umgebung prüfen, dann isolierte Linux-Build-Umgebung und Repository vorbereiten.
+## Naechster Schritt
+Linux-Build/CI ausführen, ISO- und Installerfehler beheben, isolierte Hyper-V-Testumgebung anlegen und Boot/Installation prüfen. Danach sichere persistente Apply-Logik, DNS/DHCP und HTTPS-Management.
 
-## Blocker / Risiken
-Kein technischer Blocker für die Dokumentationsphase bekannt. Ventoy/UEFI/Legacy/Hyper-V/Proxmox und physische Hardware nicht getestet. Noch keine ISO, kein fertiger Router, kein produktiver Einsatz.
-
-## Fortschrittsregeln
-Keine Prozentwerte ohne definierte Messbasis. Nach jedem Arbeitspaket hier festhalten: erledigte Schritte, Testresultate, Fehler, ungelöste Probleme, nächste Schritte.
-
-## Git-Integration – 2026-12-07
-- Git für Windows vorhanden; Remote-Authentifizierung über vorhandene Git-Anmeldedaten funktioniert.
-- Lokales Repository mit bestehendem origin/main verbunden.
-- Dokumentation und Git-Grundkonfiguration für ersten Projektcommit vorbereitet.
+## Risiken / Blocker
+Keine Linux-Distribution in WSL; lokale Debian-VM fehlt. Kein ISO-Artefakt, keine Ventoy-Freigabe. Die erzeugten Konfigurationen werden noch nicht von nftables/Kea im Zielsystem geprüft. Keine produktive Netzwerkkonfiguration verändert. Details: 10-BUILD-DEV.md.

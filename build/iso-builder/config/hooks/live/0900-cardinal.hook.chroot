@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+# No active DHCP server or remote management before explicit provisioning.
+for unit in kea-dhcp4-server.service ssh.service ssh.socket nftables.service; do
+  systemctl mask "$unit"
+done
