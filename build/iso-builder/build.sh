@@ -78,11 +78,11 @@ unsquashfs -cat "$squash" etc/sysctl.d/90-cardinal-safe.conf | grep -Fx 'net.ipv
 # Verify the real graphical installer contained in the final ISO (not the live filesystem).
 xorriso -osirrox on -indev "$out/$name" -extract /install/gtk/initrd.gz "$work/verify/gtk-initrd.gz"
 xorriso -osirrox on -indev "$out/$name" -extract /install/gtk/vmlinuz "$work/verify/gtk-vmlinuz"
-xorriso -osirrox on -indev "$out/$name" -extract /boot/grub/grub.cfg "$work/verify/grub.cfg"
+for cfg in grub.cfg install_start.cfg install.cfg; do
+  xorriso -osirrox on -indev "$out/$name" -extract "/boot/grub/$cfg" "$work/verify/$cfg"
+done
 test -s "$work/verify/gtk-vmlinuz"
-grep -F '/install/gtk/initrd.gz' "$work/verify/grub.cfg"
-grep -F 'Install CARDINAL OS (graphical)' "$work/verify/grub.cfg"
-grep -F '/install/initrd.gz' "$work/verify/grub.cfg"
+python3 "$repo/build/iso-builder/verify_installer_menu.py" "$work/verify"
 mkdir -p "$work/verify/gtk"
 (
   cd "$work/verify/gtk"

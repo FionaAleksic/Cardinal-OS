@@ -59,3 +59,6 @@ NL0442 dev.1 live login confirmed by screenshot. Branding preview dev.2 implemen
 - Primary installer entry now uses the real graphical GTK Debian Installer, branded navy/gold with a versioned 800x75 native banner. Custom Clearlooks GTK 2 palette; existing dark accessibility theme and text fallback retained.
 - Uses upstream Debian Installer disk/partition and user account workflow. No automatic disk selection, formatting, password preseeding or routing changes. Live console remains unchanged.
 - Actual final ISO graphical initrd is inspected by CI for assets, graphical kernel and boot menu entry. Runtime GUI, installation to disk, installed-system account and reboot remain to be tested.
+
+## v0.1.5-dev build #8 correction
+ISO construction succeeded; post-build installer menu check failed due to split GRUB configuration. Corrected verification and added regression tests. No release published in failed run. New CI result pending.
