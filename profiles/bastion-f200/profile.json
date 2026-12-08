@@ -7,8 +7,9 @@
   "reference": {
     "manufacturer": "Zyxel",
     "model": "USG FLEX 200",
-    "firmware_family": "ZLD 5.x"
+    "firmware_family": "ZLD 5.x",
+    "observed_firmware": "5.39 (ABUI.1)"
   },
-  "status": "scaffold",
+  "status": "read-only-web-preview",
   "foundation_baseline": "v0.1.8-dev"
 }

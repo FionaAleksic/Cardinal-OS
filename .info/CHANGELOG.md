@@ -70,3 +70,9 @@
 ## v0.1.8-dev
 - Correct management IPv4 detection in live and installed mode; preserve link metadata while filtering IPv4 in Python.
 - Add regression tests for exact iproute2 command and non-Ethernet rejection.
+
+## BASTION F 200 v0.1.9-dev
+- First profile UI, dashboard and navigation inspired by reference screenshots.
+- Real read-only Linux resource and network inventory, route and cumulative traffic counters.
+- Profile branding in boot and installer assets; live/installed payload parity.
+- No TLS, login, config mutation, firewall, NAT or VPN functionality added.

@@ -5,7 +5,7 @@ import math
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
-def render(version, font_path=None):
+def render(version, font_path=None, product=None):
     if font_path is None:
         font_path = (r"C:\Windows\Fonts\arial.ttf" if sys.platform == "win32"
                      else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
@@ -33,7 +33,7 @@ def render(version, font_path=None):
         f=ImageFont.truetype(str(bold_path if bold else font_path),size*scale)
         d.text(p(x,y),value,font=f,fill=color,anchor="lm")
     text(82,23,"CARDINAL OS",23,True,"#F5D99A")
-    text(83,49,f"INSTALLER  |  v{version}",12,False)
+    text(83,49,f"{product or 'INSTALLER'}  |  v{version}",12,False)
     # Right of x=340: uniform dark backdrop for runtime translated labels.
     return im.resize((800,75),Image.Resampling.LANCZOS)
 
@@ -42,7 +42,7 @@ def prepare(repo, config):
     root=config/"includes.installer"
     target=root/"usr/share/graphics"
     target.mkdir(parents=True,exist_ok=True)
-    im=render(version)
+    im=render(version, product="BASTION F 200" if (repo/"PROFILE").read_text().strip()=="bastion-f200" else None)
     for name in ("logo_debian.png","logo_debian_dark.png"):
         im.save(target/name)
     # Upstream logo_installer*.png are symlinks to these files.

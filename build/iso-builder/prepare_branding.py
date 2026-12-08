@@ -12,11 +12,12 @@ def prepare(repo, config, upstream=Path("/usr/share/live/build/bootloaders"), fo
     spec = importlib.util.spec_from_file_location("cardinal_boot_art", repo / "branding/render_boot.py")
     artwork = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(artwork)
-    source = artwork.render((1600, 1200), version, font_path)
+    product = "BASTION F 200" if (repo / "PROFILE").read_text().strip() == "bastion-f200" else "Foundation"
+    source = artwork.render((1600, 1200), version, font_path, product)
     for folder, size in (("grub-pc", (1600, 1200)), ("syslinux_common", (640, 480))):
         target = config / "bootloaders" / folder
         target.mkdir(parents=True, exist_ok=True)
-        im = source if size == source.size else artwork.render(size, version, font_path)
+        im = source if size == source.size else artwork.render(size, version, font_path, product)
         im.save(target / "splash.png")
     # Keep upstream menu logic, font and keyboard instructions. Change only presentation.
     grub = config / "bootloaders/grub-pc/live-theme/theme.txt"
@@ -63,7 +64,7 @@ def prepare(repo, config, upstream=Path("/usr/share/live/build/bootloaders"), fo
     root = config / "includes.chroot"
     (root / "etc").mkdir(parents=True, exist_ok=True)
     ascii_art = ' #####   ###   ####  ####  ##### #   #  ###  #\n #      #   #  #   # #   #   #   ##  # #   # #\n #      #####  ####  #   #   #   # # # ##### #\n #      #   #  #  #  #   #   #   #  ## #   # #\n #####  #   #  #   # ####  ##### #   # #   # #####\n'
-    banner = (ascii_art + f"\nCARDINAL OS v{version} | Foundation\n"
+    banner = (ascii_art + f"\nCARDINAL OS v{version} | {product}\n"
               "Network Security Operating System\nControl. Protect. Maintain.\n"
               "Development image - isolated lab use only.\n"
               "Run cardinal-console to open CARDINAL CONTROL.\n"

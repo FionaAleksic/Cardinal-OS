@@ -83,3 +83,6 @@ ISO construction succeeded; post-build installer menu check failed due to split 
 
 ## Branch transition (2026-12-08)
 User confirmed web access on v0.1.7-dev after the IPv4 hotfix; v0.1.8-dev is published. Preserve the v0.1.8-dev baseline. Move common foundation to main and branch BASTION F 200 from main. Profile-specific UI development has not yet started.
+
+## BASTION F 200 v0.1.9-dev
+First profile-specific read-only web workspace based on visual review of selected screenshots in the 236-image private reference archive (observed ZLD 5.39 ABUI.1). Five navigation sections, expandable categories, tabs, original navy/gold styling, NIC diagram and live CPU/RAM/root filesystem/uptime/network counters and observed routes. Unimplemented pages explicitly marked; no fake statistics, no writable configuration. No copied screenshots or production data in Git. UI runtime and full ISO build pending.

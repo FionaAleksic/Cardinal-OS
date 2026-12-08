@@ -1,0 +1,456 @@
+{
+  "Dashboard": {
+    "General": {
+      "General": [
+        "General",
+        "Advanced Threat Protection"
+      ]
+    }
+  },
+  "Quick Setup": {
+    "Setup": {
+      "Setup": [
+        "Setup"
+      ]
+    }
+  },
+  "Monitor": {
+    "Traffic Statistics": {
+      "Port Statistics": [
+        "Port Statistics"
+      ],
+      "Interface Status": [
+        "Interface Status"
+      ],
+      "Traffic Statistics": [
+        "Traffic Statistics"
+      ],
+      "Session Monitor": [
+        "Session Monitor"
+      ]
+    },
+    "Network Status": {
+      "DHCP Table": [
+        "DHCP Table"
+      ],
+      "Device Insight": [
+        "Device Insight"
+      ],
+      "Login Users": [
+        "Login Users"
+      ],
+      "Dynamic Guest": [
+        "Dynamic Guest"
+      ],
+      "IP/MAC Binding": [
+        "IP/MAC Binding"
+      ],
+      "Ethernet Neighbor": [
+        "Ethernet Neighbor"
+      ],
+      "IGMP Statistics": [
+        "IGMP Statistics"
+      ],
+      "DDNS Status": [
+        "DDNS Status"
+      ],
+      "FQDN Object": [
+        "FQDN Object"
+      ],
+      "UPnP Port Status": [
+        "UPnP Port Status"
+      ],
+      "Virtual Server LB": [
+        "Virtual Server LB"
+      ],
+      "USB Storage": [
+        "USB Storage"
+      ],
+      "Cellular Status": [
+        "Cellular Status"
+      ]
+    },
+    "Wireless": {
+      "AP Information": [
+        "AP Information"
+      ],
+      "Mesh": [
+        "Mesh"
+      ],
+      "SSID Info": [
+        "SSID Info"
+      ],
+      "Station Info": [
+        "Station Info"
+      ],
+      "Detected Device": [
+        "Detected Device"
+      ],
+      "Wireless Health": [
+        "Wireless Health"
+      ]
+    },
+    "Printer Status": {
+      "Printer Status": [
+        "Printer Status"
+      ]
+    },
+    "VPN Monitor": {
+      "IPSec": [
+        "IPSec"
+      ],
+      "SSL": [
+        "SSL"
+      ],
+      "L2TP over IPSec": [
+        "L2TP over IPSec"
+      ],
+      "Remote AP VPN": [
+        "Remote AP VPN"
+      ]
+    },
+    "Security Statistics": {
+      "App Patrol": [
+        "App Patrol"
+      ],
+      "Content Filter": [
+        "Content Filter"
+      ],
+      "Anti-Malware": [
+        "Anti-Malware"
+      ],
+      "Reputation Filter": [
+        "Reputation Filter"
+      ],
+      "IPS": [
+        "IPS"
+      ],
+      "Sandboxing": [
+        "Sandboxing"
+      ],
+      "Email Security": [
+        "Email Security"
+      ]
+    },
+    "Log": {
+      "View Log": [
+        "View Log",
+        "View AP Log",
+        "Dynamic Log"
+      ]
+    }
+  },
+  "Configuration": {
+    "Licensing": {
+      "Registration": [
+        "Registration"
+      ],
+      "Signature Update": [
+        "Signature Update"
+      ]
+    },
+    "Wireless": {
+      "Controller": [
+        "Controller"
+      ],
+      "AP Management": [
+        "AP Management"
+      ],
+      "Rogue AP": [
+        "Rogue AP"
+      ],
+      "Wireless Health": [
+        "Wireless Health"
+      ],
+      "Auto Healing": [
+        "Auto Healing"
+      ],
+      "RTLS": [
+        "RTLS"
+      ]
+    },
+    "Network": {
+      "Interface": [
+        "Port",
+        "Ethernet",
+        "PPP",
+        "Cellular",
+        "Tunnel",
+        "VLAN",
+        "Bridge",
+        "VTI",
+        "Trunk"
+      ],
+      "Routing": [
+        "Policy Route",
+        "Static Route",
+        "RIP",
+        "OSPF",
+        "BGP"
+      ],
+      "DDNS": [
+        "DDNS"
+      ],
+      "NAT": [
+        "NAT",
+        "Virtual Server Load Balancer"
+      ],
+      "Redirect Service": [
+        "Redirect Service"
+      ],
+      "ALG": [
+        "ALG"
+      ],
+      "UPnP": [
+        "UPnP"
+      ],
+      "IP/MAC Binding": [
+        "IP/MAC Binding"
+      ],
+      "Layer 2 Isolation": [
+        "Layer 2 Isolation"
+      ],
+      "DNS Inbound LB": [
+        "DNS Inbound LB"
+      ]
+    },
+    "VPN": {
+      "IPSec VPN": [
+        "VPN Connection",
+        "VPN Gateway",
+        "VPN Concentrator"
+      ],
+      "SSL VPN": [
+        "SSL VPN"
+      ],
+      "L2TP VPN": [
+        "L2TP VPN"
+      ],
+      "Remote AP VPN": [
+        "Remote AP VPN"
+      ]
+    },
+    "BWM": {
+      "BWM": [
+        "BWM"
+      ]
+    },
+    "Web Authentication": {
+      "Web Authentication": [
+        "General",
+        "Custom Login"
+      ]
+    },
+    "Hotspot": {
+      "Billing": [
+        "Billing"
+      ],
+      "Printer Manager": [
+        "Printer Manager"
+      ],
+      "Free Time": [
+        "Free Time"
+      ],
+      "IPnP": [
+        "IPnP"
+      ],
+      "Walled Garden": [
+        "Walled Garden"
+      ],
+      "Advertisement": [
+        "Advertisement"
+      ]
+    },
+    "Security Policy": {
+      "Policy Control": [
+        "Policy"
+      ],
+      "ADP": [
+        "General",
+        "Profile",
+        "Allow List"
+      ],
+      "Session Control": [
+        "Session Control"
+      ]
+    },
+    "Security Service": {
+      "App Patrol": [
+        "App Patrol"
+      ],
+      "Content Filter": [
+        "Content Filter"
+      ],
+      "Anti-Malware": [
+        "Anti-Malware"
+      ],
+      "Reputation Filter": [
+        "Reputation Filter"
+      ],
+      "IPS": [
+        "IPS"
+      ],
+      "Sandboxing": [
+        "Sandboxing"
+      ],
+      "Email Security": [
+        "Email Security"
+      ],
+      "CDR": [
+        "CDR"
+      ],
+      "SSL Inspection": [
+        "SSL Inspection"
+      ],
+      "IP Exception": [
+        "IP Exception"
+      ],
+      "Cloud Security": [
+        "Cloud Security"
+      ]
+    },
+    "Object": {
+      "Device Insight": [
+        "Device Insight"
+      ],
+      "Zone": [
+        "Zone"
+      ],
+      "User/Group": [
+        "User",
+        "Group",
+        "Setting",
+        "MAC Authentication"
+      ],
+      "AP Profile": [
+        "AP Profile"
+      ],
+      "MON Profile": [
+        "MON Profile"
+      ],
+      "Mesh Profile": [
+        "Mesh Profile"
+      ],
+      "Address/Geo IP": [
+        "Address",
+        "Address Group",
+        "Geo IP"
+      ],
+      "Service": [
+        "Service",
+        "Service Group"
+      ],
+      "Schedule": [
+        "Schedule"
+      ],
+      "AAA Server": [
+        "Active Directory",
+        "LDAP",
+        "RADIUS"
+      ],
+      "Auth. Method": [
+        "Auth. Method"
+      ],
+      "Certificate": [
+        "My Certificates",
+        "Trusted Certificates"
+      ],
+      "ISP Account": [
+        "ISP Account"
+      ]
+    },
+    "Mgmt. & Analytics": {
+      "Management": [
+        "Management"
+      ],
+      "Analytics": [
+        "Analytics"
+      ]
+    },
+    "System": {
+      "Host Name": [
+        "Host Name"
+      ],
+      "USB Storage": [
+        "USB Storage"
+      ],
+      "Date/Time": [
+        "Date/Time"
+      ],
+      "Console Speed": [
+        "Console Speed"
+      ],
+      "DNS": [
+        "DNS"
+      ],
+      "WWW": [
+        "WWW"
+      ],
+      "SSH": [
+        "SSH"
+      ],
+      "TELNET": [
+        "TELNET"
+      ],
+      "FTP": [
+        "FTP"
+      ],
+      "SNMP": [
+        "SNMP"
+      ],
+      "Auth. Server": [
+        "Auth. Server"
+      ],
+      "Notification": [
+        "Notification"
+      ],
+      "Language": [
+        "Language"
+      ],
+      "IPv6": [
+        "IPv6"
+      ],
+      "Device Discovery": [
+        "Device Discovery"
+      ]
+    },
+    "Log & Report": {
+      "Email Daily Report": [
+        "Email Daily Report"
+      ],
+      "Log Settings": [
+        "Log Settings"
+      ]
+    }
+  },
+  "Maintenance": {
+    "File Manager": {
+      "File Manager": [
+        "Configuration File",
+        "Firmware Management",
+        "Shell Script"
+      ]
+    },
+    "Diagnostics": {
+      "Diagnostics": [
+        "Diagnostics",
+        "Packet Capture",
+        "CPU / Memory Status",
+        "System Log",
+        "Network Tool",
+        "Routing Traces",
+        "Wireless Frame Capture"
+      ]
+    },
+    "Packet Flow Explore": {
+      "Packet Flow Explore": [
+        "Packet Flow Explore"
+      ]
+    },
+    "Shutdown/Reboot": {
+      "Shutdown/Reboot": [
+        "Shutdown/Reboot"
+      ]
+    }
+  }
+}

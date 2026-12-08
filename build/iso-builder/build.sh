@@ -33,6 +33,11 @@ install -Dm755 "$repo/management/cardinal_status_banner.py" config/includes.chro
 chmod 644 config/includes.chroot/etc/profile.d/90-cardinal-console.sh
 install -Dm644 "$repo/VERSION" config/includes.chroot/etc/cardinal/version
 install -Dm644 "$repo/PROFILE" config/includes.chroot/etc/cardinal/profile
+if [[ "$(tr -d '\r\n' < "$repo/PROFILE")" == bastion-f200 ]]; then
+  for asset in profile.json navigation.json style.css web.py; do
+    install -Dm644 "$repo/profiles/bastion-f200/$asset" "config/includes.chroot/usr/share/cardinal/profiles/bastion-f200/$asset"
+  done
+fi
 chmod +x config/hooks/live/*.hook.chroot config/hooks/live/*.hook.binary
 lb build 2>&1 | tee "$out/build.log"
 shopt -s nullglob
@@ -127,6 +132,11 @@ if grep -Eq 'squashfs-root/etc/cardinal/management-interface([[:space:]]|$)' "$w
 fi
 printf '%s\n' 'Installed GRUB, console refresh, DHCP provisioning and live/installed management assets verified in squashfs; runtime setup and connectivity require retest.' > "$out/management-report.txt"
 [[ "$(unsquashfs -cat "$squash" etc/cardinal/profile)" == "$(tr -d '\r\n' < "$repo/PROFILE")" ]]
+if [[ "$(tr -d '\r\n' < "$repo/PROFILE")" == bastion-f200 ]]; then
+  for asset in profile.json navigation.json style.css web.py; do
+    unsquashfs -cat "$squash" "usr/share/cardinal/profiles/bastion-f200/$asset" | cmp - "$repo/profiles/bastion-f200/$asset"
+  done
+fi
 cp "$repo/PROFILE" "$out/PROFILE"
 cp "$repo/VERSION" "$out/VERSION"
 cp "$work/verify/grub.png" "$out/boot-preview.png"

@@ -5,7 +5,7 @@ import math
 import sys
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
-def render(size, version, font_path=None):
+def render(size, version, font_path=None, product='Foundation'):
     w, h = size
     if w * 3 != h * 4 or w < 640:
         raise ValueError("Expected 4:3 image at least 640 pixels wide")
@@ -92,7 +92,7 @@ def render(size, version, font_path=None):
     line([(336,238),(464,238)],gold,1.5)
     text("Control. Protect. Maintain.",260,16,"#D9C08C")
     if version:
-        text(f"v{version} | Foundation - lab preview",296,15,"#E5E7EB")
+        text(f"v{version} | {product} - lab preview",296,15,"#E5E7EB")
     # Keep lower area intentionally empty for real, interactive bootloader entries.
     return im.resize(size,Image.Resampling.LANCZOS)
 

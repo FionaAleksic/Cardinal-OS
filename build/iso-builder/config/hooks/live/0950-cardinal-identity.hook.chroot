@@ -5,11 +5,11 @@ version="$(cat /etc/cardinal/version)"
 rm -f /etc/os-release
 cat > /etc/os-release <<EOF
 NAME="CARDINAL OS"
-PRETTY_NAME="CARDINAL OS v${version} (Foundation)"
+PRETTY_NAME="CARDINAL OS v${version} (BASTION F 200)"
 ID=cardinal
 ID_LIKE=debian
 VERSION_ID="${version}"
-VERSION="${version} (Foundation)"
+VERSION="${version} (BASTION F 200)"
 VERSION_CODENAME=trixie
 EOF
 printf 'cardinal\n' > /etc/hostname
@@ -17,7 +17,7 @@ mkdir -p /etc/live/config.conf.d /etc/default/grub.d
 printf 'LIVE_HOSTNAME=cardinal\n' > /etc/live/config.conf.d/10-cardinal.conf
 printf 'GRUB_DISTRIBUTOR="CARDINAL OS"\n' > /etc/default/grub.d/90-cardinal.cfg
 cat > /etc/motd <<EOF
-CARDINAL OS v${version} | Foundation
+CARDINAL OS v${version} | BASTION F 200
 Control. Protect. Maintain.
 Development image - isolated lab use only.
 This software comes with ABSOLUTELY NO WARRANTY.

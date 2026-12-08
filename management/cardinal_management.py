@@ -2,6 +2,7 @@
 """Read-only management preview. Never bind an unspecified interface."""
 import argparse
 import html
+import importlib.util
 import ipaddress
 import json
 import os
@@ -65,18 +66,44 @@ def page(version, host, ip, iface, uptime):
 <article><h3>NETWORK SERVICES</h3><p>Configuration, routing, DHCP and firewall controls are not available in this preview.</p></article>
 <p class="note">Isolated lab only. No authentication or HTTPS in this version. Do not expose this service to the Internet or untrusted networks.</p><p><a href="/">Refresh dashboard</a></p></main><footer>Control. Protect. Maintain.</footer></html>"""
 
+_variant = None
+
+def variant_page(path,*args):
+    global _variant
+    if _variant is None:
+        source=Path("/usr/share/cardinal/profiles/bastion-f200/web.py")
+        spec=importlib.util.spec_from_file_location("cardinal_bastion_web",source)
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _variant=module
+    return _variant.render(path,*args)
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if ipaddress.IPv4Address(self.client_address[0]) not in self.server.network:
             self.send_error(403)
             return
-        if self.path != "/":
+        uptime = int(float(Path("/proc/uptime").read_text().split()[0]))
+        version=Path("/etc/cardinal/version").read_text().strip()
+        args=(version,platform.node(),self.server.server_address[0],self.server.interface,f"{uptime//3600}h {(uptime%3600)//60}m")
+        try:
+            profile=Path("/etc/cardinal/profile").read_text().strip()
+        except FileNotFoundError:
+            profile="foundation"
+        if profile=="bastion-f200":
+            try:
+                data=variant_page(self.path,*args).encode()
+            except ValueError:
+                self.send_error(404)
+                return
+            except (OSError,ImportError):
+                self.send_error(503)
+                return
+        elif profile=="foundation" and self.path=="/":
+            data=page(*args).encode()
+        else:
             self.send_error(404)
             return
-        uptime = int(float(Path("/proc/uptime").read_text().split()[0]))
-        data = page(Path("/etc/cardinal/version").read_text().strip(), platform.node(),
-                    self.server.server_address[0], self.server.interface,
-                    f"{uptime//3600}h {(uptime%3600)//60}m").encode()
         self.send_response(200)
         for k,v in {"Content-Type":"text/html; charset=utf-8","Content-Length":str(len(data)),
                     "Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
