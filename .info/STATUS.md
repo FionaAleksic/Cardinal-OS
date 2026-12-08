@@ -68,3 +68,9 @@ ISO construction succeeded; post-build installer menu check failed due to split 
 - Implemented installed GRUB navy/gold theme with existing native artwork, ASCII pre/post-login branding, dynamic management status in issue.d and read-only dashboard.
 - Explicit local management NIC selection required; persists name/MAC. No listener by default or on live system. HTTP only, isolated trusted LAN, no authentication or configuration controls; selected interface IPv4 only and same-subnet peer checks. No forwarding, DHCP or firewall activation.
 - New ISO and installed-system runtime validation pending.
+
+## v0.1.7-dev
+- User requested management setup during installer and feature parity in live mode, first non-loopback Ethernet interface and DHCP as defaults.
+- Installer adds explicit management interface/mode/isolated LAN confirmation at finish-install, preseed hostname cardinal (DHCP-provided hostname may override), preserves existing installer IP settings. Live first local login prompts same management selection, manual retry cardinal-management setup.
+- DHCP via ifupdown/dhcpcd-base; no duplicate DHCP client; existing configured interfaces retain their settings. Static IPv4 possible in native installer or live wizard for new interfaces. Console clears previous screen on issue refresh; detailed web failure status.
+- HTTP dashboard remains read-only, no TLS/auth; no WAN auto-exposure. No routing/DHCP server activation. Live data volatile. Runtime tests pending.

@@ -1,7 +1,6 @@
 [Unit]
 Description=CARDINAL read-only management preview
-After=network.target
-ConditionKernelCommandLine=!boot=live
+After=network.target cardinal-network-bootstrap.service
 
 [Service]
 Type=simple

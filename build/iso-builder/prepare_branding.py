@@ -69,7 +69,7 @@ def prepare(repo, config, upstream=Path("/usr/share/live/build/bootloaders"), fo
               "Run cardinal-console to open CARDINAL CONTROL.\n"
               "Run cardinal-network interfaces to list network devices.\n\n")
     for name in ("issue", "issue.net"):
-        (root / "etc" / name).write_text(banner, encoding="utf-8")
+        (root / "etc" / name).write_text(("\x1b[2J\x1b[H" if name == "issue" else "") + banner, encoding="utf-8")
     assets = root / "usr/share/cardinal/branding"
     assets.mkdir(parents=True, exist_ok=True)
     source.save(assets / "boot-menu.png")

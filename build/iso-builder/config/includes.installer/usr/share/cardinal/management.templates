@@ -1,0 +1,28 @@
+Template: cardinal/management/interface
+Type: select
+Choices: ${choices}
+Description: CARDINAL management interface:
+ Choose the Ethernet interface for the web dashboard. The first detected
+ interface is the default. Select only your trusted management LAN, not WAN.
+
+Template: cardinal/management/mode
+Type: select
+Choices: DHCP, Use installer network settings
+Choices-C: dhcp, existing
+Default: dhcp
+Description: Management IPv4 configuration:
+ DHCP is the default for an unconfigured interface. Existing installer
+ settings (including static addresses) are preserved to avoid conflicting
+ network configuration.
+
+Template: cardinal/management/confirm
+Type: boolean
+Default: false
+Description: Enable CARDINAL web management on ${interface}?
+ Only confirm for a trusted isolated lab LAN. This version offers a
+ read-only HTTP dashboard without authentication or encryption.
+
+Template: cardinal/management/error
+Type: error
+Description: CARDINAL management configuration was not saved.
+ Finish installation and run cardinal-management setup locally to retry.

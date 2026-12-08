@@ -1,0 +1,45 @@
+#!/bin/sh
+set -e
+. /usr/share/debconf/confmodule
+db_x_loadtemplatefile /usr/share/cardinal/management.templates cardinal
+choices=""
+first=""
+for item in $(for p in /sys/class/net/*; do
+    [ "$(basename "$p")" != lo ] || continue
+    [ "$(cat "$p/type" 2>/dev/null)" = 1 ] || continue
+    printf '%s %s\n' "$(cat "$p/ifindex")" "$(basename "$p")"
+done | sort -n | awk '{print $2}'); do
+    case "$item" in *[!a-zA-Z0-9_.-]*|.*|-*) continue;; esac
+    [ -n "$first" ] || first="$item"
+    if [ -n "$choices" ]; then choices="$choices, $item"; else choices="$item"; fi
+done
+[ -n "$first" ] || exit 0
+db_subst cardinal/management/interface choices "$choices"
+db_set cardinal/management/interface "$first"
+db_fset cardinal/management/interface seen false
+db_input critical cardinal/management/interface || true
+db_go || exit 0
+db_get cardinal/management/interface
+iface="$RET"
+case "$iface" in ""|lo|*[!a-zA-Z0-9_.-]*|.*|-*) exit 0;; esac
+[ -r "/sys/class/net/$iface/address" ] || exit 0
+db_set cardinal/management/mode dhcp
+db_fset cardinal/management/mode seen false
+db_input critical cardinal/management/mode || true
+db_go || exit 0
+db_get cardinal/management/mode
+mode="$RET"
+case "$mode" in dhcp|existing) ;; *) exit 0;; esac
+db_subst cardinal/management/confirm interface "$iface"
+db_fset cardinal/management/confirm seen false
+db_set cardinal/management/confirm false
+db_input critical cardinal/management/confirm || true
+db_go || exit 0
+db_get cardinal/management/confirm
+[ "$RET" = true ] || exit 0
+mac="$(cat "/sys/class/net/$iface/address")"
+if ! in-target /usr/local/bin/cardinal-provision installer "$iface" "$mac" "$mode"; then
+    db_input critical cardinal/management/error || true
+    db_go || true
+fi
+exit 0

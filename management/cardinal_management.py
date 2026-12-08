@@ -23,7 +23,7 @@ def selected_interface():
         value = json.loads(CONFIG.read_text(encoding="ascii"))
     except FileNotFoundError:
         return None
-    if not isinstance(value,dict) or set(value)!={"interface","mac"}:
+    if not isinstance(value,dict) or set(value) not in ({"interface","mac"},{"interface","mac","mode"}):
         raise ValueError("Invalid management selection")
     name, mac = value["interface"], value["mac"]
     if not isinstance(name,str) or not NAME.fullmatch(name) or name == "lo":
@@ -148,7 +148,7 @@ def serve():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=["serve","select","disable","interfaces"])
+    parser.add_argument("command",choices=["serve","setup","select","disable","interfaces"])
     parser.add_argument("interface",nargs="?")
     args = parser.parse_args()
     if args.command == "serve":
@@ -156,25 +156,31 @@ def main():
     elif args.command == "interfaces":
         subprocess.run(["ip","-br","-4","address"],check=True)
     else:
-        if "boot=live" in Path("/proc/cmdline").read_text().split():
-            parser.error("Management preview is available only on the installed system")
         if os.geteuid() != 0:
             parser.error("Run as root or with sudo")
-        if args.command == "select":
-            name=args.interface or ""
-            if not NAME.fullmatch(name) or name=="lo" or not (Path("/sys/class/net")/name).exists():
-                parser.error("Select an existing dedicated management/LAN interface")
-            if (Path("/sys/class/net")/name/"type").read_text().strip() != "1":
-                parser.error("Ethernet interface required")
-            # No credentials or configuration controls are exposed by this preview.
-            CONFIG.parent.mkdir(parents=True,exist_ok=True)
-            tmp=CONFIG.with_suffix(".tmp")
-            mac=(Path("/sys/class/net")/name/"address").read_text().strip().lower()
-            tmp.write_text(json.dumps({"interface":name,"mac":mac})+"\n",encoding="ascii")
-            os.chmod(tmp,0o644)
-            tmp.replace(CONFIG)
-        else:
-            CONFIG.unlink(missing_ok=True)
+        import sys
+        sys.path.insert(0,"/usr/local/lib/cardinal")
+        import cardinal_provision as provision
+        try:
+            if args.command == "setup":
+                if not provision.setup():
+                    return
+            elif args.command == "select":
+                name=args.interface or ""
+                links={n:m for _,n,m in provision.inventory()}
+                if name not in links:
+                    parser.error("Select an existing Ethernet interface")
+                print("Use only a trusted isolated management LAN, not WAN.")
+                if input("Enable read-only HTTP management? [y/N]: ").strip().lower()!="y":
+                    return
+                provision.provision(name,links[name],"dhcp")
+            else:
+                # Disable the web listener without deleting the user's IP setup.
+                CONFIG.unlink(missing_ok=True)
+            if args.command != "disable":
+                subprocess.run(["systemctl","restart","cardinal-network-bootstrap.service"],check=False)
+        except (ValueError,OSError,EOFError,subprocess.SubprocessError) as exc:
+            parser.exit(2,f"Management setup failed: {exc}\n")
         subprocess.run(["systemctl","restart","cardinal-web.service"],check=True)
         subprocess.run(["systemctl","start","cardinal-banner.service"],check=False)
         print("Management selection updated; check console for current listener.")

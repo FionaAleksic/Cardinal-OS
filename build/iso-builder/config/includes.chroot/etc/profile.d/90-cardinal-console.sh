@@ -5,5 +5,8 @@ if [ "$(id -un)" = user ] && [ -z "${SSH_CONNECTION:-}" ] && [ -t 0 ] && [ -t 1 
    [ -z "${CARDINAL_CONSOLE_STARTED:-}" ]; then
     CARDINAL_CONSOLE_STARTED=1
     export CARDINAL_CONSOLE_STARTED
+    if [ ! -e /etc/cardinal/management-interface ]; then
+        sudo /usr/local/bin/cardinal-management setup
+    fi
     /usr/local/bin/cardinal-console menu
 fi

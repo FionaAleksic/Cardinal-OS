@@ -41,6 +41,8 @@ jobs:
           grep -Eq 'El Torito boot img.*BIOS' boot-report.txt
           grep -Eq 'El Torito boot img.*UEFI' boot-report.txt
           grep -Eq '^user-setup[[:space:]]' cardinal-amd64.packages
+          grep -Eq '^ifupdown[[:space:]]' cardinal-amd64.packages
+          grep -Eq '^dhcpcd-base[[:space:]]' cardinal-amd64.packages
       - name: Upload development ISO
         uses: actions/upload-artifact@v4
         with:
@@ -92,6 +94,8 @@ jobs:
           iso="CARDINAL-OS-$tag-amd64.iso"
           sha256sum -c SHA256SUMS
           grep -Eq '^user-setup[[:space:]]' cardinal-amd64.packages
+          grep -Eq '^ifupdown[[:space:]]' cardinal-amd64.packages
+          grep -Eq '^dhcpcd-base[[:space:]]' cardinal-amd64.packages
           test -s "$iso"
           test "$(stat -c %s "$iso")" -lt 2147483648
           if gh release view "$tag" >/dev/null 2>&1; then
@@ -99,8 +103,8 @@ jobs:
             exit 0
           fi
           gh release create "$tag" --target "$BUILD_SHA" --draft --prerelease \
-            --title "CARDINAL OS $tag - CARDINAL Control Preview" \
-            --notes "Installed-system GRUB theme, ASCII console branding, dynamically refreshed pre-login management URL and read-only HTTP dashboard. Select a dedicated isolated management LAN NIC locally with sudo cardinal-management select INTERFACE. No remote listener by default; interface name and MAC checked; binds to selected interface and IPv4 only. No HTTPS, authentication or configuration controls yet. Prior v0.1.5-dev installed boot and login confirmed by user. New installed boot and network reachability require retest. Isolated lab only. Source commit: $BUILD_SHA"
+            --title "CARDINAL OS $tag - CARDINAL Management Setup Preview" \
+            --notes "Management wizard in installer and live session, first Ethernet NIC and DHCP defaults, explicit trusted LAN confirmation. Existing installer IPv4 settings preserved. Hostname default cardinal, console refresh clears old banner, management dashboard available in live and installed systems. HTTP read-only lab preview; no authentication, TLS or routing yet. Runtime installation and DHCP tests pending. Source commit: $BUILD_SHA"
           gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION boot-preview.png installer-banner.png installer-report.txt management-report.txt
           gh release edit "$tag" --draft=false --prerelease
           gh release view "$tag" --json url,isPrerelease,isDraft,assets

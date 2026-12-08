@@ -1,0 +1,16 @@
+[Unit]
+Description=Configure approved CARDINAL management NIC
+After=networking.service
+Before=cardinal-web.service
+ConditionPathExists=/etc/cardinal/management-interface
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/cardinal-provision start
+RemainAfterExit=yes
+TimeoutStartSec=70
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

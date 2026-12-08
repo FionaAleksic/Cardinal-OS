@@ -19,15 +19,20 @@ def status(state, now):
         if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}",iface) and state["port"]==8080:
             return f"Web interface: http://{addr}:8080  ({iface})\nRead-only HTTP preview - trusted isolated LAN only."
     if state.get("reason")=="select-management-interface":
-        return "Web interface: disabled until management interface is selected.\nAfter login: sudo cardinal-management select INTERFACE"
-    return "Web interface: waiting for a management IPv4 address or service."
+        return "Web interface: disabled until management interface is selected.\nAfter login: sudo cardinal-management setup"
+    reason=state.get("reason")
+    return {
+        "no-ipv4":"Web interface: waiting for DHCP or configured IPv4 address.",
+        "interface-unavailable":"Web interface: selected interface unavailable or MAC changed.",
+        "bind-failed":"Web interface: IPv4 found, but HTTP bind failed. Check cardinal-web.service.",
+    }.get(reason,"Web interface: waiting for a management IPv4 address or service.")
 
 def main():
     try:
         data=json.loads(STATE.read_text())
         message=status(data,time.time())
     except (OSError,ValueError,TypeError,KeyError):
-        message="Web interface: unavailable.\nAfter login: sudo cardinal-management select INTERFACE"
+        message="Web interface: unavailable.\nAfter login: sudo cardinal-management setup"
     value=message+"\n\n"
     try:
         if OUT.read_text()==value:

@@ -1,7 +1,6 @@
 [Unit]
 Description=Refresh CARDINAL console web address
 After=cardinal-web.service
-ConditionKernelCommandLine=!boot=live
 
 [Service]
 Type=oneshot

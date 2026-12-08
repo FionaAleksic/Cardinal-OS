@@ -60,3 +60,9 @@
 - ASCII CARDINAL console banner and refreshed pre-login management URL; local post-login status.
 - CARDINAL CONTROL read-only HTTP dashboard, opt-in NIC selection by name/MAC, service isolation and dynamic IPv4 rebinding.
 - No changes to routing, DHCP or firewall policy. Full web configuration/authentication deferred.
+
+## v0.1.7-dev
+- Installer management selection and DHCP default; first detected Ethernet interface proposed.
+- Live dashboard/setup parity; persistent installed selection and DHCP client support.
+- Default hostname cardinal, clear old pre-login display, detailed web status.
+- No authenticated web writes, TLS or automatic WAN exposure.

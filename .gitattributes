@@ -9,3 +9,8 @@
 VERSION text eol=lf
 *.png binary
 *.webp binary
+
+*.timer text eol=lf
+*.cfg text eol=lf
+*.templates text eol=lf
+**/finish-install.d/* text eol=lf
