@@ -1,21 +1,21 @@
 # Changelog
 
-## Unreleased – 2026-12-07
+## Unreleased â€“ 2026-12-07
 ### Projektinitialisierung
 - Projektname CARDINAL OS festgelegt.
 - GTA-/AnyPS5-Daten aus A: entfernt; Windows-Systemordner beibehalten; Arbeitsordner A:\CARDINAL-OS angelegt.
 - .info als zentrale Markdown-Dokumentation angelegt.
 - Anforderungen, Architektur, Roadmap, Foundation-Arbeitspakete, ISO/Installer, Security, Testplan, Design und Entscheidungen dokumentiert.
-- Entwicklungsstatus: Planung; noch kein Code, kein ISO-Build und keine ausgeführten Routertests.
+- Entwicklungsstatus: Planung; noch kein Code, kein ISO-Build und keine ausgefÃ¼hrten Routertests.
 
-### Bekannte Einschränkungen
+### Bekannte EinschrÃ¤nkungen
 - Technische Architektur ist ein Entwurf.
-- Hardware- und Softwarekompatibilität muss verifiziert werden.
-- Keine produktiven Netzwerkänderungen in dieser Phase.
+- Hardware- und SoftwarekompatibilitÃ¤t muss verifiziert werden.
+- Keine produktiven NetzwerkÃ¤nderungen in dieser Phase.
 
 ### Versionsverwaltung
 - Bestehendes privates GitHub-Repository FionaAleksic/Cardinals-OS mit lokalem Arbeitsordner verbunden.
-- Git-Workflow, Root-README und .gitignore ergänzt.
+- Git-Workflow, Root-README und .gitignore ergÃ¤nzt.
 
 
 ## v0.1.0-dev - 2026-12-07
@@ -66,3 +66,7 @@
 - Live dashboard/setup parity; persistent installed selection and DHCP client support.
 - Default hostname cardinal, clear old pre-login display, detailed web status.
 - No authenticated web writes, TLS or automatic WAN exposure.
+
+## v0.1.8-dev
+- Correct management IPv4 detection in live and installed mode; preserve link metadata while filtering IPv4 in Python.
+- Add regression tests for exact iproute2 command and non-Ethernet rejection.

@@ -40,3 +40,20 @@ class ManagementTest(unittest.TestCase):
         with patch.object(web.socket,"SO_BINDTODEVICE",25,create=True), patch.object(web.socket.socket,"setsockopt",side_effect=OSError("denied")):
             with self.assertRaises(OSError):
                 web.BoundServer("eth1",ipaddress.IPv4Interface("192.168.1.2/24"))
+
+    def test_iproute2_preserves_link_metadata(self):
+        # Real iproute2 -j -4 output omits link_type; full output includes it.
+        full=[{"ifname":"eth0","flags":["UP","LOWER_UP"],"link_type":"ether",
+               "addr_info":[{"family":"inet","scope":"global","local":"10.1.1.15","prefixlen":8},
+                            {"family":"inet6","scope":"global","local":"2001:db8::1","prefixlen":64}]}]
+        def ip_output(cmd, **kwargs):
+            self.assertEqual(cmd,["ip","-j","address","show","dev","eth0"])
+            return json.dumps(full)
+        with patch.object(web.subprocess,"check_output",side_effect=ip_output):
+            self.assertEqual(web.addresses("eth0"),[ipaddress.IPv4Interface("10.1.1.15/8")])
+
+    def test_non_ethernet_rejected(self):
+        raw=[{"ifname":"tun0","flags":["UP"],"link_type":"none",
+              "addr_info":[{"family":"inet","scope":"global","local":"10.1.1.15","prefixlen":8}]}]
+        with patch.object(web.subprocess,"check_output",return_value=json.dumps(raw)):
+            self.assertEqual(web.addresses("tun0"),[])

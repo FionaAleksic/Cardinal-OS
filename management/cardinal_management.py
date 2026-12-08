@@ -37,7 +37,8 @@ def selected_interface():
 def addresses(name):
     if not name:
         return []
-    raw = subprocess.check_output(["ip", "-j", "-4", "address", "show", "dev", name],
+    # -4 suppresses link_type in iproute2 JSON; retain link metadata and filter addr_info below.
+    raw = subprocess.check_output(["ip", "-j", "address", "show", "dev", name],
                                   text=True, timeout=3, stderr=subprocess.DEVNULL)
     found = []
     for link in json.loads(raw):

@@ -103,8 +103,8 @@ jobs:
             exit 0
           fi
           gh release create "$tag" --target "$BUILD_SHA" --draft --prerelease \
-            --title "CARDINAL OS $tag - CARDINAL Management Setup Preview" \
-            --notes "Management wizard in installer and live session, first Ethernet NIC and DHCP defaults, explicit trusted LAN confirmation. Existing installer IPv4 settings preserved. Hostname default cardinal, console refresh clears old banner, management dashboard available in live and installed systems. HTTP read-only lab preview; no authentication, TLS or routing yet. Runtime installation and DHCP tests pending. Source commit: $BUILD_SHA"
+            --title "CARDINAL OS $tag - Management IPv4 Detection Fix" \
+            --notes "Fix IPv4 detection: ip -j -4 address omits link_type, so the management service incorrectly ignored assigned IPv4 addresses. Query full link metadata and filter IPv4 addresses in Python. Applies to live and installed systems; existing interface/MAC checks and LAN confirmation retained. Read-only HTTP isolated lab preview. Runtime Hyper-V retest pending. Source commit: $BUILD_SHA"
           gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION boot-preview.png installer-banner.png installer-report.txt management-report.txt
           gh release edit "$tag" --draft=false --prerelease
           gh release view "$tag" --json url,isPrerelease,isDraft,assets

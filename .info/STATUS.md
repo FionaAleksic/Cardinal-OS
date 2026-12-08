@@ -6,19 +6,19 @@
 
 | Paket | Status |
 |---|---|
-| P01 Entwicklungsumgebung | Host und Git geprüft, Linux-VM und Rust fehlen |
+| P01 Entwicklungsumgebung | Host und Git geprÃ¼ft, Linux-VM und Rust fehlen |
 | P02 Basissystem | Build-Rezept und Installer-Integration vorbereitet; ISO noch nicht gebaut |
 | P03 Netzwerkkern | Offline-Renderer und Link-Discovery implementiert; noch kein aktiver Router |
 | P04 Firewall | nftables-Entwurf mit Default-Deny/NAT; Apply und Rollback fehlen |
 | P05 Core und WebUI | Offen |
 | P06 Konsole | Read-only CLI-Prototyp; weitere Funktionen offen |
-| P07 Integration | 3 lokale Unit-Test-Methoden bestanden (inkl. 12 ungültiger Varianten); Bash-Syntax beider Skripte bestanden; keine Linux-/Boot-Tests |
+| P07 Integration | 3 lokale Unit-Test-Methoden bestanden (inkl. 12 ungÃ¼ltiger Varianten); Bash-Syntax beider Skripte bestanden; keine Linux-/Boot-Tests |
 
 ## Naechster Schritt
-Linux-Build/CI ausführen, ISO- und Installerfehler beheben, isolierte Hyper-V-Testumgebung anlegen und Boot/Installation prüfen. Danach sichere persistente Apply-Logik, DNS/DHCP und HTTPS-Management.
+Linux-Build/CI ausfÃ¼hren, ISO- und Installerfehler beheben, isolierte Hyper-V-Testumgebung anlegen und Boot/Installation prÃ¼fen. Danach sichere persistente Apply-Logik, DNS/DHCP und HTTPS-Management.
 
 ## Risiken / Blocker
-Keine Linux-Distribution in WSL; lokale Debian-VM fehlt. Kein ISO-Artefakt, keine Ventoy-Freigabe. Die erzeugten Konfigurationen werden noch nicht von nftables/Kea im Zielsystem geprüft. Keine produktive Netzwerkkonfiguration verändert. Details: 10-BUILD-DEV.md.
+Keine Linux-Distribution in WSL; lokale Debian-VM fehlt. Kein ISO-Artefakt, keine Ventoy-Freigabe. Die erzeugten Konfigurationen werden noch nicht von nftables/Kea im Zielsystem geprÃ¼ft. Keine produktive Netzwerkkonfiguration verÃ¤ndert. Details: 10-BUILD-DEV.md.
 
 ## Lab / Build-Integration
 Hyper-V-Labor mit R01, U01, C01 und zwei privaten Switches angelegt. ISO-Build auf GitHub Actions fuer Feature-Branch-Pushes aktiviert. ISO-Ergebnis und Boot-Tests noch offen. Siehe 11-LAB.md.
@@ -74,3 +74,9 @@ ISO construction succeeded; post-build installer menu check failed due to split 
 - Installer adds explicit management interface/mode/isolated LAN confirmation at finish-install, preseed hostname cardinal (DHCP-provided hostname may override), preserves existing installer IP settings. Live first local login prompts same management selection, manual retry cardinal-management setup.
 - DHCP via ifupdown/dhcpcd-base; no duplicate DHCP client; existing configured interfaces retain their settings. Static IPv4 possible in native installer or live wizard for new interfaces. Console clears previous screen on issue refresh; detailed web failure status.
 - HTTP dashboard remains read-only, no TLS/auth; no WAN auto-exposure. No routing/DHCP server activation. Live data volatile. Runtime tests pending.
+
+## v0.1.8-dev - management IPv4 detection
+- NL0442 v0.1.7-dev screenshot confirms eth0 UP with dynamic 10.1.1.15/8 but browser connection refused and banner says waiting for DHCP. DHCP succeeded.
+- Reproduced iproute2 JSON behavior on Linux: ip -j -4 address omits link_type, while ip -j address includes it. Existing addresses() discarded every such record. Fixed command; keep Ethernet and IPv4 filtering.
+- Previous mocked test incorrectly supplied link_type for the -4 command. Added command-level regression and non-Ethernet rejection tests.
+- No changes to user VM or DHCP configuration. Published v0.1.7-dev remains immutable. Runtime service and browser connectivity require retest.
