@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+mkdir -p /etc/issue.d
+ln -sfn /run/cardinal-console/status.issue /etc/issue.d/90-cardinal.issue
+systemctl enable cardinal-web.service cardinal-banner.timer

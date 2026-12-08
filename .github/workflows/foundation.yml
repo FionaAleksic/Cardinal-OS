@@ -15,7 +15,7 @@ jobs:
           python-version: '3.12'
       - run: python3 -m pip install Pillow==11.3.0
       - run: python3 -m unittest discover -s tests -v
-      - run: bash -n build/iso-builder/build.sh && sh -n build/iso-builder/config/hooks/live/0900-cardinal.hook.chroot && sh -n build/iso-builder/config/includes.chroot/etc/profile.d/90-cardinal-console.sh
+      - run: bash -n build/iso-builder/build.sh && sh -n build/iso-builder/config/hooks/live/0900-cardinal.hook.chroot && sh -n build/iso-builder/config/includes.chroot/etc/profile.d/90-cardinal-console.sh && sh -n build/iso-builder/config/hooks/live/0960-cardinal-management.hook.chroot && sh -n build/iso-builder/config/includes.chroot/etc/profile.d/91-cardinal-status.sh
   iso:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/v0.1.0-foundation')
     needs: checks
@@ -53,6 +53,7 @@ jobs:
             build/output/boot-preview.png
             build/output/installer-banner.png
             build/output/installer-report.txt
+            build/output/management-report.txt
             build/output/*.packages
           if-no-files-found: error
           retention-days: 7
@@ -98,8 +99,8 @@ jobs:
             exit 0
           fi
           gh release create "$tag" --target "$BUILD_SHA" --draft --prerelease \
-            --title "CARDINAL OS $tag - CARDINAL Graphical Installer Preview" \
-            --notes "Graphical GTK installer now the primary Install CARDINAL OS option, with native 800x75 navy/gold versioned header, themed controls, and mouse/keyboard support. Existing installer engine, manual disk selection, account/password prompts, high-contrast and text fallback retained. Live setup console retained; no network activation. Installer branding verified in final ISO initrd; actual GUI and disk installation/reboot require Hyper-V testing. Isolated lab only. Source commit: $BUILD_SHA"
-          gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION boot-preview.png installer-banner.png installer-report.txt
+            --title "CARDINAL OS $tag - CARDINAL Control Preview" \
+            --notes "Installed-system GRUB theme, ASCII console branding, dynamically refreshed pre-login management URL and read-only HTTP dashboard. Select a dedicated isolated management LAN NIC locally with sudo cardinal-management select INTERFACE. No remote listener by default; interface name and MAC checked; binds to selected interface and IPv4 only. No HTTPS, authentication or configuration controls yet. Prior v0.1.5-dev installed boot and login confirmed by user. New installed boot and network reachability require retest. Isolated lab only. Source commit: $BUILD_SHA"
+          gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION boot-preview.png installer-banner.png installer-report.txt management-report.txt
           gh release edit "$tag" --draft=false --prerelease
           gh release view "$tag" --json url,isPrerelease,isDraft,assets

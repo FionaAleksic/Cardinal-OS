@@ -25,6 +25,8 @@ python3 "$repo/branding/render_installer.py" --prepare "$work/config"
 install -Dm755 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/bin/cardinal-network
 install -Dm644 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_network.py
 install -Dm755 "$repo/cli/cardinal_console.py" config/includes.chroot/usr/local/bin/cardinal-console
+install -Dm755 "$repo/management/cardinal_management.py" config/includes.chroot/usr/local/bin/cardinal-management
+install -Dm755 "$repo/management/cardinal_status_banner.py" config/includes.chroot/usr/local/bin/cardinal-status-banner
 chmod 644 config/includes.chroot/etc/profile.d/90-cardinal-console.sh
 install -Dm644 "$repo/VERSION" config/includes.chroot/etc/cardinal/version
 chmod +x config/hooks/live/*.hook.chroot config/hooks/live/*.hook.binary
@@ -95,6 +97,22 @@ test -s "$work/verify/gtk/usr/share/graphics/logo_installer.png"
 test -s "$work/verify/gtk/usr/share/themes/dark/gtk-2.0/gtkrc"
 cp "$work/verify/gtk/usr/share/graphics/logo_debian.png" "$out/installer-banner.png"
 printf '%s\n' "Graphical installer kernel/initrd present; CARDINAL banner and GTK theme verified; text fallback and accessibility theme present." > "$out/installer-report.txt"
+# Verify new installed-system assets and services are in the live-installer payload.
+unsquashfs -cat "$squash" usr/local/bin/cardinal-management | cmp - "$repo/management/cardinal_management.py"
+unsquashfs -cat "$squash" usr/local/bin/cardinal-status-banner | cmp - "$repo/management/cardinal_status_banner.py"
+unsquashfs -cat "$squash" usr/share/grub/themes/cardinal/theme.txt | cmp - "$repo/branding/installed-grub-theme.txt"
+for rel in etc/default/grub.d/91-cardinal-theme.cfg etc/systemd/system/cardinal-web.service etc/systemd/system/cardinal-banner.service etc/systemd/system/cardinal-banner.timer etc/profile.d/91-cardinal-status.sh; do
+  unsquashfs -cat "$squash" "$rel" | cmp - "config/includes.chroot/$rel"
+done
+unsquashfs -cat "$squash" usr/share/grub/themes/cardinal/background.png | cmp - "$work/verify/grub.png"
+unsquashfs -ll "$squash" > "$work/verify/squash-files.txt"
+grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-web.service ->' "$work/verify/squash-files.txt"
+grep -F 'etc/systemd/system/timers.target.wants/cardinal-banner.timer ->' "$work/verify/squash-files.txt"
+grep -F 'etc/issue.d/90-cardinal.issue -> /run/cardinal-console/status.issue' "$work/verify/squash-files.txt"
+if grep -Eq 'squashfs-root/etc/cardinal/management-interface([[:space:]]|$)' "$work/verify/squash-files.txt"; then
+  echo 'Unexpected preconfigured management interface' >&2; exit 1
+fi
+printf '%s\n' 'Installed GRUB assets, console status and opt-in management service verified in squashfs; actual installed boot and web connectivity require retest.' > "$out/management-report.txt"
 cp "$repo/VERSION" "$out/VERSION"
 cp "$work/verify/grub.png" "$out/boot-preview.png"
 echo "ISO generated at $out/$name; branding and identity verified; boot and install tests still required."

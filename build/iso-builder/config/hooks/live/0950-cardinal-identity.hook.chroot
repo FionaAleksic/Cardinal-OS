@@ -17,6 +17,12 @@ mkdir -p /etc/live/config.conf.d /etc/default/grub.d
 printf 'LIVE_HOSTNAME=cardinal\n' > /etc/live/config.conf.d/10-cardinal.conf
 printf 'GRUB_DISTRIBUTOR="CARDINAL OS"\n' > /etc/default/grub.d/90-cardinal.cfg
 cat > /etc/motd <<EOF
+ #####   ###   ####  ####  ##### #   #  ###  #
+ #      #   #  #   # #   #   #   ##  # #   # #
+ #      #####  ####  #   #   #   # # # ##### #
+ #      #   #  #  #  #   #   #   #  ## #   # #
+ #####  #   #  #   # ####  ##### #   # #   # #####
+
 CARDINAL OS v${version} | Foundation
 Control. Protect. Maintain.
 Development image - isolated lab use only.

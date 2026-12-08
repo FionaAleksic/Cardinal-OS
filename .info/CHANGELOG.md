@@ -54,3 +54,9 @@
 - Preserve upstream partitioning, locale, accessibility, credentials and text fallback.
 - Verify embedded installer assets in final ISO; publish banner and verification report.
 - Full installation and reboot tests still pending.
+
+## v0.1.6-dev - 2026-12-08
+- Installed-system GRUB theme with CARDINAL artwork and gold menu highlight, five-second countdown.
+- ASCII CARDINAL console banner and refreshed pre-login management URL; local post-login status.
+- CARDINAL CONTROL read-only HTTP dashboard, opt-in NIC selection by name/MAC, service isolation and dynamic IPv4 rebinding.
+- No changes to routing, DHCP or firewall policy. Full web configuration/authentication deferred.

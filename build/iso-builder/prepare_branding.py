@@ -62,7 +62,8 @@ def prepare(repo, config, upstream=Path("/usr/share/live/build/bootloaders"), fo
         (config / "bootloaders" / folder / name).write_text(content, encoding="utf-8")
     root = config / "includes.chroot"
     (root / "etc").mkdir(parents=True, exist_ok=True)
-    banner = (f"CARDINAL OS v{version} | Foundation\n"
+    ascii_art = ' #####   ###   ####  ####  ##### #   #  ###  #\n #      #   #  #   # #   #   #   ##  # #   # #\n #      #####  ####  #   #   #   # # # ##### #\n #      #   #  #  #  #   #   #   #  ## #   # #\n #####  #   #  #   # ####  ##### #   # #   # #####\n'
+    banner = (ascii_art + f"\nCARDINAL OS v{version} | Foundation\n"
               "Network Security Operating System\nControl. Protect. Maintain.\n"
               "Development image - isolated lab use only.\n"
               "Run cardinal-console to open CARDINAL CONTROL.\n"
@@ -72,6 +73,10 @@ def prepare(repo, config, upstream=Path("/usr/share/live/build/bootloaders"), fo
     assets = root / "usr/share/cardinal/branding"
     assets.mkdir(parents=True, exist_ok=True)
     source.save(assets / "boot-menu.png")
+    installed_theme = root / "usr/share/grub/themes/cardinal"
+    installed_theme.mkdir(parents=True, exist_ok=True)
+    source.save(installed_theme / "background.png")
+    (installed_theme / "theme.txt").write_bytes((repo / "branding/installed-grub-theme.txt").read_bytes())
     (assets / "version").write_text(version + "\n")
 
 if __name__ == "__main__":

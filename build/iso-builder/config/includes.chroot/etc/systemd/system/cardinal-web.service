@@ -1,0 +1,26 @@
+[Unit]
+Description=CARDINAL read-only management preview
+After=network.target
+ConditionKernelCommandLine=!boot=live
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cardinal-management serve
+Restart=on-failure
+RestartSec=3
+DynamicUser=yes
+RuntimeDirectory=cardinal-web
+RuntimeDirectoryMode=0755
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+CapabilityBoundingSet=
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

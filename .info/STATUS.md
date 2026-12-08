@@ -62,3 +62,9 @@ NL0442 dev.1 live login confirmed by screenshot. Branding preview dev.2 implemen
 
 ## v0.1.5-dev build #8 correction
 ISO construction succeeded; post-build installer menu check failed due to split GRUB configuration. Corrected verification and added regression tests. No release published in failed run. New CI result pending.
+
+## v0.1.6-dev - CARDINAL CONTROL preview
+- User confirmed v0.1.5-dev installed boot/login on NL0442. User-selected installed hostname CardinalRouter is retained, not overridden.
+- Implemented installed GRUB navy/gold theme with existing native artwork, ASCII pre/post-login branding, dynamic management status in issue.d and read-only dashboard.
+- Explicit local management NIC selection required; persists name/MAC. No listener by default or on live system. HTTP only, isolated trusted LAN, no authentication or configuration controls; selected interface IPv4 only and same-subnet peer checks. No forwarding, DHCP or firewall activation.
+- New ISO and installed-system runtime validation pending.
