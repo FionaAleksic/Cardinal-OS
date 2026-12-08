@@ -62,3 +62,6 @@ Keine dieser offenen Fragen blockiert die Erstellung der Planung. Implementierun
 - Retain Debian Installer live backend, enable upstream graphical GTK frontend and brand its initrd via live-build includes.installer. No new disk partitioner.
 - Keep upstream dark accessibility theme; use navy/gold replacement for the standard Clearlooks palette. Header is original CARDINAL artwork with dynamic version, not a fake screenshot.
 - Preserve all normal destructive-operation confirmation and account/password prompts; no unattended installation. No installed-system validation claim until actual reboot test.
+
+## Git branch strategy
+See [19-BRANCH-STRATEGY.md](19-BRANCH-STRATEGY.md). main is the common foundation; model branches are variants/<profile-id>. Shared security fixes propagate from main. Preserve immutable release tags; namespace variant releases.

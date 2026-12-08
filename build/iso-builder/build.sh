@@ -32,12 +32,17 @@ chmod 755 config/includes.installer/usr/lib/finish-install.d/85-cardinal-managem
 install -Dm755 "$repo/management/cardinal_status_banner.py" config/includes.chroot/usr/local/bin/cardinal-status-banner
 chmod 644 config/includes.chroot/etc/profile.d/90-cardinal-console.sh
 install -Dm644 "$repo/VERSION" config/includes.chroot/etc/cardinal/version
+install -Dm644 "$repo/PROFILE" config/includes.chroot/etc/cardinal/profile
 chmod +x config/hooks/live/*.hook.chroot config/hooks/live/*.hook.binary
 lb build 2>&1 | tee "$out/build.log"
 shopt -s nullglob
 images=(*.iso)
 [[ ${#images[@]} -eq 1 ]] || { echo 'Expected exactly one ISO' >&2; exit 1; }
-name="CARDINAL-OS-v$(tr -d '\r\n' < "$repo/VERSION")-amd64.iso"
+identity="$(python3 "$repo/build/iso-builder/release_identity.py" "$repo")"
+tag="$(printf '%s\n' "$identity" | head -n1)"
+name="$(printf '%s\n' "$identity" | tail -n1)"
+printf '%s\n' "$tag" > "$out/RELEASE_TAG"
+printf '%s\n' "$name" > "$out/ISO_NAME"
 install -m644 "${images[0]}" "$out/$name"
 (cd "$out" && sha256sum "$name" > SHA256SUMS)
 xorriso -indev "$out/$name" -report_el_torito plain > "$out/boot-report.txt" 2>&1
@@ -121,6 +126,8 @@ if grep -Eq 'squashfs-root/etc/cardinal/management-interface([[:space:]]|$)' "$w
   echo 'Unexpected preconfigured management interface' >&2; exit 1
 fi
 printf '%s\n' 'Installed GRUB, console refresh, DHCP provisioning and live/installed management assets verified in squashfs; runtime setup and connectivity require retest.' > "$out/management-report.txt"
+[[ "$(unsquashfs -cat "$squash" etc/cardinal/profile)" == "$(tr -d '\r\n' < "$repo/PROFILE")" ]]
+cp "$repo/PROFILE" "$out/PROFILE"
 cp "$repo/VERSION" "$out/VERSION"
 cp "$work/verify/grub.png" "$out/boot-preview.png"
 echo "ISO generated at $out/$name; branding and identity verified; boot and install tests still required."

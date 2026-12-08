@@ -8,8 +8,36 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        name: Select eligible profile build
+        env:
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          CREATED: ${{ github.event.created }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          profile="$(tr -d '\r\n' < PROFILE)"
+          eligible=false
+          if [[ "$REF" == refs/heads/main && "$profile" == foundation ]] ||
+             [[ "$REF" == "refs/heads/variants/$profile" && "$profile" != foundation ]]; then
+            if [[ "$EVENT" == workflow_dispatch ]]; then
+              eligible=true
+            elif [[ "$EVENT" == push && "$CREATED" != true && -n "$BEFORE" ]] &&
+                 git cat-file -e "$BEFORE^{commit}" &&
+                 git cat-file -e "$BEFORE:VERSION" &&
+                 ! git diff --quiet "$BEFORE" HEAD -- VERSION; then
+              eligible=true
+            fi
+          fi
+          echo "build=$eligible" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -17,7 +45,7 @@ jobs:
       - run: python3 -m unittest discover -s tests -v
       - run: bash -n build/iso-builder/build.sh && sh -n build/iso-builder/config/hooks/live/0900-cardinal.hook.chroot && sh -n build/iso-builder/config/includes.chroot/etc/profile.d/90-cardinal-console.sh && sh -n build/iso-builder/config/hooks/live/0960-cardinal-management.hook.chroot && sh -n build/iso-builder/config/includes.chroot/etc/profile.d/91-cardinal-status.sh
   iso:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/v0.1.0-foundation')
+    if: needs.checks.outputs.build == 'true'
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -51,6 +79,9 @@ jobs:
             build/output/*.iso
             build/output/SHA256SUMS
             build/output/VERSION
+            build/output/PROFILE
+            build/output/RELEASE_TAG
+            build/output/ISO_NAME
             build/output/boot-report.txt
             build/output/boot-preview.png
             build/output/installer-banner.png
@@ -70,8 +101,8 @@ jobs:
           retention-days: 7
 
   prerelease:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/v0.1.0-foundation'
-    needs: iso
+    if: needs.checks.outputs.build == 'true' && needs.iso.result == 'success'
+    needs: [checks, iso]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -90,8 +121,17 @@ jobs:
           set -euo pipefail
           cd release-assets
           version="$(tr -d '\r\n' < VERSION)"
-          tag="v$version"
-          iso="CARDINAL-OS-$tag-amd64.iso"
+          profile="$(tr -d '\r\n' < PROFILE)"
+          tag="$(tr -d '\r\n' < RELEASE_TAG)"
+          iso="$(tr -d '\r\n' < ISO_NAME)"
+          if [[ "$profile" == foundation ]]; then
+            [[ "$tag" == "v$version" && "$iso" == "CARDINAL-OS-v$version-amd64.iso" ]]
+            product="CARDINAL OS Foundation"
+          else
+            [[ "$profile" =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)+$ ]]
+            [[ "$tag" == "$profile-v$version" && "$iso" == "CARDINAL-OS-${profile^^}-v$version-amd64.iso" ]]
+            product="CARDINAL OS ${profile^^}"
+          fi
           sha256sum -c SHA256SUMS
           grep -Eq '^user-setup[[:space:]]' cardinal-amd64.packages
           grep -Eq '^ifupdown[[:space:]]' cardinal-amd64.packages
@@ -103,8 +143,8 @@ jobs:
             exit 0
           fi
           gh release create "$tag" --target "$BUILD_SHA" --draft --prerelease \
-            --title "CARDINAL OS $tag - Management IPv4 Detection Fix" \
-            --notes "Fix IPv4 detection: ip -j -4 address omits link_type, so the management service incorrectly ignored assigned IPv4 addresses. Query full link metadata and filter IPv4 addresses in Python. Applies to live and installed systems; existing interface/MAC checks and LAN confirmation retained. Read-only HTTP isolated lab preview. Runtime Hyper-V retest pending. Source commit: $BUILD_SHA"
-          gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION boot-preview.png installer-banner.png installer-report.txt management-report.txt
+            --title "$product v$version - Development Preview" \
+            --notes "Profile: $profile. Source commit: $BUILD_SHA. Development preview for isolated labs only; read-only HTTP management unless documented otherwise. See .info/STATUS.md and .info/CHANGELOG.md at the release commit. ISO checksums and build verification reports attached; runtime testing is separate."
+          gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION PROFILE RELEASE_TAG ISO_NAME boot-preview.png installer-banner.png installer-report.txt management-report.txt
           gh release edit "$tag" --draft=false --prerelease
           gh release view "$tag" --json url,isPrerelease,isDraft,assets

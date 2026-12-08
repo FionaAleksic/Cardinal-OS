@@ -43,3 +43,6 @@ Eine bootfähige ISO, die beispielsweise über Ventoy gestartet und auf eine lok
 
 ## Foundation-Implementierung
 Siehe [10-BUILD-DEV.md](10-BUILD-DEV.md) fuer Build-Rezept, Testkommandos und Einschraenkungen. Aktueller Stand: v0.1.0-dev.
+
+## Current branch strategy
+See [19-BRANCH-STRATEGY.md](19-BRANCH-STRATEGY.md). Canonical repository: https://github.com/FionaAleksic/Cardinal-OS. Current common baseline v0.1.8-dev. This section supersedes earlier historical branch and repository instructions.

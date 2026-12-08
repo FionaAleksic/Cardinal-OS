@@ -80,3 +80,6 @@ ISO construction succeeded; post-build installer menu check failed due to split 
 - Reproduced iproute2 JSON behavior on Linux: ip -j -4 address omits link_type, while ip -j address includes it. Existing addresses() discarded every such record. Fixed command; keep Ethernet and IPv4 filtering.
 - Previous mocked test incorrectly supplied link_type for the -4 command. Added command-level regression and non-Ethernet rejection tests.
 - No changes to user VM or DHCP configuration. Published v0.1.7-dev remains immutable. Runtime service and browser connectivity require retest.
+
+## Branch transition (2026-12-08)
+User confirmed web access on v0.1.7-dev after the IPv4 hotfix; v0.1.8-dev is published. Preserve the v0.1.8-dev baseline. Move common foundation to main and branch BASTION F 200 from main. Profile-specific UI development has not yet started.
