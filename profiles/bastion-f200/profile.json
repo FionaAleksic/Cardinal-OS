@@ -1,0 +1,14 @@
+{
+  "id": "bastion-f200",
+  "family": "BASTION",
+  "series": "F",
+  "model": "200",
+  "display_name": "BASTION F 200",
+  "reference": {
+    "manufacturer": "Zyxel",
+    "model": "USG FLEX 200",
+    "firmware_family": "ZLD 5.x"
+  },
+  "status": "scaffold",
+  "foundation_baseline": "v0.1.8-dev"
+}
