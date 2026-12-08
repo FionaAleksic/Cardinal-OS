@@ -86,3 +86,6 @@ User confirmed web access on v0.1.7-dev after the IPv4 hotfix; v0.1.8-dev is pub
 
 ## BASTION F 200 v0.1.9-dev
 First profile-specific read-only web workspace based on visual review of selected screenshots in the 236-image private reference archive (observed ZLD 5.39 ABUI.1). Five navigation sections, expandable categories, tabs, original navy/gold styling, NIC diagram and live CPU/RAM/root filesystem/uptime/network counters and observed routes. Unimplemented pages explicitly marked; no fake statistics, no writable configuration. No copied screenshots or production data in Git. UI runtime and full ISO build pending.
+
+## v0.1.10-dev
+Authentication helpers isolated for future upstream integration. No default password, no plaintext listener, no writable network API. First boot certificate uses current management IP, DHCP changes can require a new certificate; browser trust is manual. Actual Hyper-V runtime test pending.

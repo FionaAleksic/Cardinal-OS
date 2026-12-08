@@ -18,3 +18,5 @@ user-setup
 
 ifupdown
 dhcpcd-base
+
+openssl

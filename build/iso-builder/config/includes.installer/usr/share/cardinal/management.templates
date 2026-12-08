@@ -20,7 +20,7 @@ Type: boolean
 Default: false
 Description: Enable CARDINAL web management on ${interface}?
  Only confirm for a trusted isolated lab LAN. This version offers a
- read-only HTTP dashboard without authentication or encryption.
+ read-only HTTPS dashboard. Set the web administrator password locally after boot.
 
 Template: cardinal/management/error
 Type: error

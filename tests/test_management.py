@@ -31,9 +31,9 @@ class ManagementTest(unittest.TestCase):
         self.assertNotIn("<script>",html)
         self.assertIn("Read-only",html)
     def test_banner_fresh_only(self):
-        s={"reason":"listening","interface":"eth1","ip":"192.168.1.2","port":8080,"updated":100}
-        self.assertIn("http://192.168.1.2:8080",status(s,104))
-        self.assertNotIn("http://",status(s,120))
+        s={"reason":"listening","interface":"eth1","ip":"192.168.1.2","port":8443,"updated":100}
+        self.assertIn("https://192.168.1.2:8443",status(s,104))
+        self.assertNotIn("https://",status(s,120))
     def test_banner_disabled(self):
         self.assertIn("disabled",status({"reason":"select-management-interface"},100))
     def test_bind_fail_closed(self):

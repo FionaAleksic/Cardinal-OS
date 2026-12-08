@@ -26,6 +26,9 @@ install -Dm755 "$repo/networking/cardinal_network.py" config/includes.chroot/usr
 install -Dm644 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_network.py
 install -Dm755 "$repo/cli/cardinal_console.py" config/includes.chroot/usr/local/bin/cardinal-console
 install -Dm755 "$repo/management/cardinal_management.py" config/includes.chroot/usr/local/bin/cardinal-management
+for asset in cardinal_auth.py cardinal_login.py; do
+  install -Dm644 "$repo/management/$asset" "config/includes.chroot/usr/local/lib/cardinal/$asset"
+done
 install -Dm755 "$repo/management/cardinal_provision.py" config/includes.chroot/usr/local/bin/cardinal-provision
 install -Dm644 "$repo/management/cardinal_provision.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_provision.py
 chmod 755 config/includes.installer/usr/lib/finish-install.d/85-cardinal-management
@@ -114,6 +117,10 @@ cp "$work/verify/gtk/usr/share/graphics/logo_debian.png" "$out/installer-banner.
 printf '%s\n' "Graphical installer kernel/initrd present; CARDINAL banner and GTK theme verified; text fallback and accessibility theme present." > "$out/installer-report.txt"
 # Verify new installed-system assets and services are in the live-installer payload.
 unsquashfs -cat "$squash" usr/local/bin/cardinal-management | cmp - "$repo/management/cardinal_management.py"
+for asset in cardinal_auth.py cardinal_login.py; do
+  unsquashfs -cat "$squash" "usr/local/lib/cardinal/$asset" | cmp - "$repo/management/$asset"
+done
+unsquashfs -cat "$squash" usr/lib/sysusers.d/cardinal-web.conf | cmp - config/includes.chroot/usr/lib/sysusers.d/cardinal-web.conf
 unsquashfs -cat "$squash" usr/local/bin/cardinal-status-banner | cmp - "$repo/management/cardinal_status_banner.py"
 unsquashfs -cat "$squash" usr/share/grub/themes/cardinal/theme.txt | cmp - "$repo/branding/installed-grub-theme.txt"
 unsquashfs -cat "$squash" usr/local/bin/cardinal-provision | cmp - "$repo/management/cardinal_provision.py"
@@ -130,12 +137,15 @@ grep -F 'etc/issue.d/90-cardinal.issue -> /run/cardinal-console/status.issue' "$
 if grep -Eq 'squashfs-root/etc/cardinal/management-interface([[:space:]]|$)' "$work/verify/squash-files.txt"; then
   echo 'Unexpected preconfigured management interface' >&2; exit 1
 fi
-printf '%s\n' 'Installed GRUB, console refresh, DHCP provisioning and live/installed management assets verified in squashfs; runtime setup and connectivity require retest.' > "$out/management-report.txt"
+printf '%s\n' 'Installed GRUB, console, DHCP, HTTPS authentication modules and live/installed management assets verified; runtime setup and connectivity require retest.' > "$out/management-report.txt"
 [[ "$(unsquashfs -cat "$squash" etc/cardinal/profile)" == "$(tr -d '\r\n' < "$repo/PROFILE")" ]]
 if [[ "$(tr -d '\r\n' < "$repo/PROFILE")" == bastion-f200 ]]; then
   for asset in profile.json navigation.json style.css web.py; do
     unsquashfs -cat "$squash" "usr/share/cardinal/profiles/bastion-f200/$asset" | cmp - "$repo/profiles/bastion-f200/$asset"
   done
+fi
+if grep -F 'squashfs-root/etc/cardinal/web-auth/' "$work/verify/squash-files.txt"; then
+  echo 'Unexpected bundled web credentials' >&2; exit 1
 fi
 cp "$repo/PROFILE" "$out/PROFILE"
 cp "$repo/VERSION" "$out/VERSION"

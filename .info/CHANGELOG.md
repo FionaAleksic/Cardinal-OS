@@ -76,3 +76,8 @@
 - Real read-only Linux resource and network inventory, route and cumulative traffic counters.
 - Profile branding in boot and installer assets; live/installed payload parity.
 - No TLS, login, config mutation, firewall, NAT or VPN functionality added.
+
+## BASTION F 200 v0.1.10-dev
+- HTTPS-only management on 8443, per-device self-signed certificate and separate local admin credential, salted PBKDF2-SHA256.
+- Login/logout, bounded 30-minute sessions, secure cookies, CSRF and login throttling, authenticated read-only status API.
+- Live and installed payload; no bundled credentials. Installed first boot requires local auth-setup.

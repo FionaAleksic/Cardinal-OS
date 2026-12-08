@@ -96,7 +96,7 @@ def setup():
     if mode not in ("dhcp","static","existing"):
         raise ValueError("Invalid IPv4 mode")
     print(f"Management: {name} / {mode}. Existing OS network settings are preserved.")
-    if input("Confirm trusted isolated LAN, enable read-only HTTP? [y/N]: ").strip().lower()!="y":
+    if input("Confirm trusted isolated LAN, enable read-only HTTPS? [y/N]: ").strip().lower()!="y":
         return False
     provision(name,mac,mode,address)
     return True

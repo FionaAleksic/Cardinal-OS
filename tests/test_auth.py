@@ -1,0 +1,107 @@
+import http.client
+import json
+import re
+import shutil
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from http.server import HTTPServer
+from pathlib import Path
+from unittest.mock import patch
+from management import cardinal_auth as auth
+from management import cardinal_management as web
+
+class AuthTest(unittest.TestCase):
+    def test_password(self):
+        with patch.object(auth,"ROUNDS",1000):
+            a=auth.record("long-test-password")
+            b=auth.record("long-test-password")
+            self.assertNotEqual(a,b)
+            self.assertTrue(auth.verify("long-test-password",a))
+            self.assertFalse(auth.verify("wrong",a))
+            self.assertNotIn("long-test-password",json.dumps(a))
+            with self.assertRaises(ValueError): auth.record("short")
+    def test_sessions(self):
+        s=auth.Sessions()
+        with patch.object(auth.time,"monotonic",return_value=1):
+            t=s.create()
+            self.assertIsNotNone(s.get("cardinal_session="+t)[1])
+            s.revoke(t)
+            self.assertIsNone(s.get("cardinal_session="+t)[1])
+            t=s.create()
+        with patch.object(auth.time,"monotonic",return_value=1802):
+            self.assertIsNone(s.get("cardinal_session="+t)[1])
+    def test_throttle(self):
+        a=auth.Attempts()
+        with patch.object(auth.time,"monotonic",return_value=1):
+            for _ in range(8): self.assertTrue(a.allow())
+            self.assertFalse(a.allow())
+        with patch.object(auth.time,"monotonic",return_value=62):
+            self.assertTrue(a.allow())
+
+class HTTPSIntegrationTest(unittest.TestCase):
+    def test_login_api_logout(self):
+        import ipaddress
+        import os
+        from urllib.parse import urlencode
+        exe=shutil.which("openssl")
+        if not exe:
+            fallback=Path(r"C:\Program Files\Git\usr\bin\openssl.exe")
+            if fallback.is_file(): exe=str(fallback)
+        self.assertIsNotNone(exe,"OpenSSL is required for integration test")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(auth,"ROUNDS",1000):
+            root=Path(tmp)
+            subprocess.run([exe,"req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost","-addext","subjectAltName=IP:127.0.0.1","-keyout",str(root/"server.key"),"-out",str(root/"server.crt")],check=True,capture_output=True,timeout=30)
+            srv=HTTPServer(("127.0.0.1",0),web.Handler)
+            srv.network=ipaddress.IPv4Network("127.0.0.0/8")
+            srv.interface="test0"
+            srv.credentials=auth.record("long-test-password")
+            srv.sessions=auth.Sessions()
+            srv.login_tokens=auth.Sessions()
+            srv.attempts=auth.Attempts()
+            srv.socket=auth.context(root).wrap_socket(srv.socket,server_side=True)
+            ctx=ssl.create_default_context(cafile=str(root/"server.crt"))
+            port=srv.server_port
+            origin=f"https://127.0.0.1:{port}"
+            thread=threading.Thread(target=srv.serve_forever,daemon=True)
+            with patch.object(web,"PORT",port),patch.object(web,"profile_name",return_value="foundation"),patch.object(web,"version_string",return_value="0.1.10-dev"),patch.object(web.Path,"read_text",return_value="123.0 0"):
+                thread.start()
+                def req(method,path,form=None,cookie=None,source=origin):
+                    h={}
+                    if cookie: h["Cookie"]=cookie
+                    if form is not None:
+                        h.update({"Content-Type":"application/x-www-form-urlencoded","Origin":source})
+                    c=http.client.HTTPSConnection("127.0.0.1",port,context=ctx,timeout=5)
+                    try:
+                        c.request(method,path,body=urlencode(form) if form is not None else None,headers=h)
+                        r=c.getresponse()
+                        return r.status,dict(r.getheaders()),r.read().decode()
+                    finally: c.close()
+                def challenge():
+                    code,h,b=req("GET","/login")
+                    self.assertEqual(code,200)
+                    return h["Set-Cookie"].split(";")[0],re.search(r'name="csrf" value="([^"]+)"',b).group(1)
+                try:
+                    self.assertEqual(req("GET","/api/v1/status")[0],303)
+                    ck,csrf=challenge()
+                    self.assertEqual(req("POST","/login",{"username":"admin","password":"long-test-password","csrf":csrf},ck,"https://wrong.example")[0],403)
+                    self.assertEqual(req("POST","/login",{"username":"admin","password":"wrong","csrf":csrf},ck)[0],401)
+                    ck,csrf=challenge()
+                    code,h,b=req("POST","/login",{"username":"admin","password":"long-test-password","csrf":csrf},ck)
+                    self.assertEqual(code,303)
+                    for flag in ("Secure","HttpOnly","SameSite=Strict"): self.assertIn(flag,h["Set-Cookie"])
+                    session=h["Set-Cookie"].split(";")[0]
+                    code,h,b=req("GET","/api/v1/status",cookie=session)
+                    self.assertEqual(code,200)
+                    self.assertTrue(json.loads(b)["read_only"])
+                    code,h,b=req("GET","/",cookie=session)
+                    self.assertEqual(code,200)
+                    csrf=re.search(r'name="csrf" value="([^"]+)"',b).group(1)
+                    self.assertEqual(req("POST","/logout",{"csrf":"wrong"},session)[0],403)
+                    self.assertEqual(req("POST","/logout",{"csrf":csrf},session)[0],303)
+                    self.assertEqual(req("GET","/api/v1/status",cookie=session)[0],303)
+                finally:
+                    srv.shutdown();thread.join(5);srv.server_close()

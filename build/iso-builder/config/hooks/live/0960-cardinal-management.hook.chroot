@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+systemd-sysusers /usr/lib/sysusers.d/cardinal-web.conf
 mkdir -p /etc/issue.d
 ln -sfn /run/cardinal-console/status.issue /etc/issue.d/90-cardinal.issue
 systemctl enable cardinal-web.service cardinal-banner.timer cardinal-network-bootstrap.service

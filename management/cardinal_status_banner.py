@@ -16,15 +16,16 @@ def status(state, now):
     if state.get("reason")=="listening" and 0 <= now-state["updated"] < 15:
         addr=ipaddress.IPv4Address(state["ip"])
         iface=state["interface"]
-        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}",iface) and state["port"]==8080:
-            return f"Web interface: http://{addr}:8080  ({iface})\nRead-only HTTP preview - trusted isolated LAN only."
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}",iface) and state["port"]==8443:
+            return f"Web interface: https://{addr}:8443  ({iface})\nAuthenticated HTTPS preview - trusted isolated LAN only."
     if state.get("reason")=="select-management-interface":
         return "Web interface: disabled until management interface is selected.\nAfter login: sudo cardinal-management setup"
     reason=state.get("reason")
     return {
         "no-ipv4":"Web interface: waiting for DHCP or configured IPv4 address.",
         "interface-unavailable":"Web interface: selected interface unavailable or MAC changed.",
-        "bind-failed":"Web interface: IPv4 found, but HTTP bind failed. Check cardinal-web.service.",
+        "bind-failed":"Web interface: IPv4 found, but HTTPS bind failed. Check cardinal-web.service.",
+        "auth-required":"Web interface: set web password locally: sudo cardinal-management auth-setup",
     }.get(reason,"Web interface: waiting for a management IPv4 address or service.")
 
 def main():

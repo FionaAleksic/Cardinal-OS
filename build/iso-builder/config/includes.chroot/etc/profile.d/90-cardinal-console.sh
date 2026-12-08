@@ -8,5 +8,8 @@ if [ "$(id -un)" = user ] && [ -z "${SSH_CONNECTION:-}" ] && [ -t 0 ] && [ -t 1 
     if [ ! -e /etc/cardinal/management-interface ]; then
         sudo /usr/local/bin/cardinal-management setup
     fi
+    if [ -e /etc/cardinal/management-interface ] && ! sudo test -e /etc/cardinal/web-auth/credentials.json; then
+        sudo /usr/local/bin/cardinal-management auth-setup
+    fi
     /usr/local/bin/cardinal-console menu
 fi
