@@ -108,6 +108,22 @@ try:
     n.install([allow_out],compile_nat([{**out,"mode":"snat"}]));n.refresh(indices)
     exchange(1,0,"198.51.100.2",8080,"198.51.100.1")
     print("Isolated nftables NAT packet tests passed")
+    # Real traffic through concrete rules created from named policy objects.
+    import tempfile
+    from networking.cardinal_firewall import PolicyObjects
+    from networking.cardinal_interface import atomic
+    with tempfile.TemporaryDirectory() as tmp:
+        objects=PolicyObjects(Path(tmp)/"objects.json",atomic)
+        for name,kind,value in (("Client","host","192.0.2.2"),("Server","host","198.51.100.2"),("HTTP","tcp","8080"),("Apps","service-group","HTTP")):
+            objects.change({"action":"object-save","name":name,"kind":kind,"value":value},[])
+        expanded=objects.expand({"action":"object-rule-add","source":"ra","destination":"rb","src":"Client","dst":"Server","service":"Apps","verdict":"allow","log":False},ifs,32)
+        rules=[{**r,"id":"444444444444"} for r in expanded]
+        n.forward(False);n.install(rules);n.refresh(indices);n.forward(True)
+        exchange(1,0,"198.51.100.2",8080,"192.0.2.2")
+        exchange(1,0,"198.51.100.2",8081,None,listen=8081)
+        assert n.counters()["444444444444"]["packets"]>=1
+        n.forward(False)
+    print("Object policy real TCP allow and deny test passed")
     # Exercise the actual dynamic transit controller in the same isolated
     # router namespace, with a synthetic lease (DHCP ACK/renewal is tested
     # separately by verify_dynamic_wan.py).

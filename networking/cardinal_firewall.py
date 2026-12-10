@@ -95,6 +95,7 @@ class Firewall:
         self.wan=wan
         self.nat=nat;self.nat_counts={}
         self.path=engine.persistent/"firewall.json"
+        self.objects=PolicyObjects(engine.persistent/"policy-objects.json",atomic)
         self.saved=json.loads(self.path.read_text()) if self.path.exists() else {"enabled":False,"rules":[]}
         self.active=False;self.last=0;self.message="Forwarding disabled";self.counts={}
     def interfaces(self):
@@ -109,7 +110,9 @@ class Firewall:
             a,b=r["source"]["name"],r["destination"]["name"]
             req={"action":"fw-add","source":a,"destination":b,**{k:r[k] for k in ("src","dst","protocol","port","verdict","log")}}
             lookup=interfaces if state["enabled"] else {a:r["source"],b:r["destination"]}
-            if {**normalize(req,lookup),"id":id}!=r:raise ValueError("Rule or interface identity changed")
+            plain={k:v for k,v in r.items() if k!="objects"}
+            if {**normalize(req,lookup),"id":id}!=plain:raise ValueError("Rule or interface identity changed")
+            if "objects" in r:self.objects.verify_rule(r)
         if state["enabled"]:
             if self.wan:self.wan.health()
             if self.engine.state["pending"] or not self.engine.backend.management_ready():raise ValueError("Management not ready or interface trial active")
@@ -209,10 +212,21 @@ class Firewall:
         self.validate(new)
         self.atomic(self.path,new);self.saved=new
         self.message=f"Saved {len(rules)} explicit interface rules; review before enabling"
+    def append_object_rules(self,req):
+        if self.saved["enabled"] or self.active or self.engine.state["pending"]:raise ValueError("Disable forwarding and finish interface trials first")
+        rules=self.objects.expand(req,self.interfaces(),LIMIT-len(self.saved["rules"]))
+        new=json.loads(json.dumps(self.saved))
+        new["rules"].extend({**r,"id":secrets.token_hex(6)} for r in rules)
+        self.validate(new)
+        self.atomic(self.path,new);self.saved=new
+        self.message=f"Saved {len(rules)} explicit object rules; review before enabling"
+    def change_object(self,req):
+        if self.saved["enabled"] or self.active or self.engine.state["pending"]:raise ValueError("Disable forwarding and finish interface trials first")
+        self.objects.change(req,self.saved["rules"])
     def depends(self,name):
         return any(r[k]["name"]==name for r in self.saved["rules"] for k in ("source","destination"))
     def status(self):
-        return {**self.saved,"active":self.active,"message":self.message,"counters":self.counts}
+        return {**self.saved,"active":self.active,"message":self.message,"counters":self.counts,"objects":self.objects.saved}
 
 
 def compile_dynamic(c):
@@ -313,3 +327,97 @@ class Zones:
         return out
     def status(self):
         return {"groups":self.groups(),"custom":sorted(self.saved)}
+
+
+class PolicyObjects:
+    """Persistent IPv4 and TCP/UDP objects, with explicit bounded rule expansion."""
+    KINDS=("host","subnet","range","tcp","udp","address-group","service-group")
+    ADDRESS=("host","subnet","range","address-group")
+    SERVICE=("tcp","udp","service-group")
+    MAX=64
+
+    def __init__(self,path,atomic):
+        self.path=path;self.atomic=atomic
+        self.saved=json.loads(path.read_text()) if path.exists() else {}
+        self.validate(self.saved)
+
+    @classmethod
+    def normalize(cls,kind,value):
+        if kind not in cls.KINDS or not isinstance(value,str) or len(value)>1024:
+            raise ValueError("Invalid object type or value")
+        if kind=="host":return str(ip.IPv4Address(value))
+        if kind=="subnet":
+            if "/" not in value:raise ValueError("CIDR required")
+            return str(ip.IPv4Network(value,strict=True))
+        if kind=="range":
+            a,b=(ip.IPv4Address(x.strip()) for x in value.split("-"))
+            if a>b:raise ValueError("Reversed address range")
+            return str(a)+"-"+str(b)
+        if kind in ("tcp","udp"):
+            if not re.fullmatch(r"[0-9]{1,5}(?:-[0-9]{1,5})?",value):raise ValueError("Invalid port")
+            ports=[int(x) for x in value.split("-")]
+            if not 1<=ports[0]<=ports[-1]<=65535:raise ValueError("Invalid port range")
+            return "-".join(map(str,ports))
+        names=[x.strip() for x in value.split(",")]
+        if not 1<=len(names)<=16 or len(set(names))!=len(names) or not all(ZONE_NAME.fullmatch(x) for x in names):
+            raise ValueError("Select 1-16 distinct member names")
+        return ",".join(names)
+
+    @classmethod
+    def validate(cls,state):
+        if not isinstance(state,dict) or len(state)>cls.MAX:raise ValueError("Invalid object storage")
+        names={"any"}
+        for name,obj in state.items():
+            if not isinstance(name,str) or not ZONE_NAME.fullmatch(name) or name.casefold() in names:raise ValueError("Invalid or duplicate object name")
+            names.add(name.casefold())
+            if not isinstance(obj,dict) or set(obj)!={"kind","value"} or cls.normalize(obj["kind"],obj["value"])!=obj["value"]:raise ValueError("Invalid object")
+        for obj in state.values():
+            if obj["kind"] in ("address-group","service-group"):
+                allowed=("host","subnet","range") if obj["kind"]=="address-group" else ("tcp","udp")
+                if any(m not in state or state[m]["kind"] not in allowed for m in obj["value"].split(",")):raise ValueError("Unknown, nested or incompatible group member")
+
+    def change(self,req,rules):
+        op=req.get("action")
+        if op not in ("object-save","object-remove") or set(req)!=({"action","name","kind","value"} if op=="object-save" else {"action","name"}):raise ValueError("Invalid object operation")
+        name=req["name"]
+        if not isinstance(name,str) or not ZONE_NAME.fullmatch(name) or name.casefold()=="any":raise ValueError("Invalid object name")
+        if any(name in r.get("objects",{}).values() for r in rules):raise ValueError("Remove referencing firewall rules first")
+        if any(o["kind"].endswith("-group") and name in o["value"].split(",") for o in self.saved.values()):raise ValueError("Remove referencing group membership first")
+        new=json.loads(json.dumps(self.saved))
+        if op=="object-remove":
+            if name not in new:raise ValueError("Unknown object")
+            del new[name]
+        else:new[name]={"kind":req["kind"],"value":self.normalize(req["kind"],req["value"])}
+        self.validate(new);self.atomic(self.path,new);self.saved=new
+
+    def resolve(self,name,service=False):
+        if not isinstance(name,str):raise ValueError("Invalid object reference")
+        if name=="any":return [("any","")] if service else ["0.0.0.0/0"]
+        obj=self.saved.get(name)
+        if not obj or obj["kind"] not in (self.SERVICE if service else self.ADDRESS):raise ValueError("Unknown or incompatible object")
+        k,v=obj["kind"],obj["value"]
+        if k.endswith("-group"):return list(dict.fromkeys(x for m in v.split(",") for x in self.resolve(m,service)))
+        if service:return [(k,v)]
+        if k=="host":return [v+"/32"]
+        if k=="subnet":return [v]
+        a,b=map(ip.IPv4Address,v.split("-"))
+        return [str(n) for n in ip.summarize_address_range(a,b)]
+
+    def verify_rule(self,r):
+        refs=r["objects"]
+        if not isinstance(refs,dict) or set(refs)!={"src","dst","service"}:raise ValueError("Invalid object references")
+        if r["src"] not in self.resolve(refs["src"]) or r["dst"] not in self.resolve(refs["dst"]) or (r["protocol"],r["port"]) not in self.resolve(refs["service"],True):raise ValueError("Object rule no longer matches")
+
+    def expand(self,req,interfaces,remaining):
+        if set(req)!={"action","source","destination","src","dst","service","verdict","log"} or req["action"]!="object-rule-add":raise ValueError("Invalid object rule")
+        refs={k:req[k] for k in ("src","dst","service")}
+        src,dst,svc=self.resolve(refs["src"]),self.resolve(refs["dst"]),self.resolve(refs["service"],True)
+        if len(src)*len(dst)*len(svc)>remaining:raise ValueError("Object expansion exceeds firewall rule limit")
+        out=[]
+        for a in src:
+            for b in dst:
+                for proto,port in svc:
+                    raw={k:req[k] for k in ("source","destination","verdict","log")}
+                    raw.update(action="fw-add",src=a,dst=b,protocol=proto,port=port)
+                    out.append({**normalize(raw,interfaces),"objects":refs.copy()})
+        return out

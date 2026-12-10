@@ -253,6 +253,13 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             net.assert_not_called()
                             self.assertEqual(req("POST","/network/zone-add",zone,session)[0],303)
                             net.assert_called_once_with({"action":"zone-add","zone":"Office"})
+                        with patch.object(web,"network_request") as net:
+                            obj={"csrf":"bad","name":"Server","kind":"host","value":"192.0.2.5"}
+                            self.assertEqual(req("POST","/network/object-save",obj,session)[0],403)
+                            obj["csrf"]=stored[1]
+                            self.assertEqual(req("POST","/network/object-save",obj,session,"https://wrong.example")[0],403)
+                            self.assertEqual(req("POST","/network/object-save",obj,session)[0],303)
+                            net.assert_called_once_with({"action":"object-save","name":"Server","kind":"host","value":"192.0.2.5"})
                             net.reset_mock()
                             rule={"csrf":stored[1],"source":"LAN","destination":"DMZ","src":"0.0.0.0/0","dst":"0.0.0.0/0","protocol":"tcp","port":"443","verdict":"allow","log":"no"}
                             self.assertEqual(req("POST","/network/zone-rule-add",rule,session)[0],303)

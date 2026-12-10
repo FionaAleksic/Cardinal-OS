@@ -155,3 +155,9 @@
 ## BASTION F 200 v0.1.28-dev
 - Persistent standard/custom network zones, exclusive static interface membership, dynamic WAN status, explicit static zone rule expansion with atomic limit checks.
 - Existing firewall format retained. Zone changes do not modify generated rules; live zone policy and object integration deferred.
+
+## v0.1.29-dev
+- Persistent runtime IPv4 host/subnet/range, TCP/UDP service and group management.
+- Object-based static firewall rule expansion with dependency checks and reference display.
+- 202 local tests passed; new isolated TCP packet test added to CI.
+- CUP v2 system update from 0.1.28-dev; signing and release pending.

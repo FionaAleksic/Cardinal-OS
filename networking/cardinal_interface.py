@@ -414,7 +414,16 @@ def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,zo
                     if Path("/run/cardinal-update/network-maintenance").exists():raise ValueError("Firmware maintenance in progress")
                     op=req.get("action")
                     if diagnostics.proc is not None and op!="fw-disable":raise ValueError("Finish the WAN diagnostic before changing network services")
-                    if isinstance(op,str) and op.startswith("zone-"):
+                    if isinstance(op,str) and op.startswith("object-"):
+                        if firewall.saved["enabled"] or firewall.active or uplink.saved or uplink.record or engine.state["pending"]:raise ValueError("Disable forwarding and finish interface trials before object changes")
+                        if op=="object-rule-add":
+                            if dynamic.saved or dynamic.record:raise ValueError("Remove dynamic WAN before static object rule expansion")
+                            firewall.append_object_rules(req)
+                            reply={"ok":True,"message":firewall.message}
+                        else:
+                            firewall.change_object(req)
+                            reply={"ok":True,"message":"Policy object configuration saved"}
+                    elif isinstance(op,str) and op.startswith("zone-"):
                         if firewall.saved["enabled"] or firewall.active or uplink.saved or uplink.record or engine.state["pending"]:raise ValueError("Disable forwarding and finish interface trials before zone changes")
                         if op=="zone-rule-add":
                             if dynamic.saved or dynamic.record:raise ValueError("Remove dynamic WAN before static zone rule expansion")

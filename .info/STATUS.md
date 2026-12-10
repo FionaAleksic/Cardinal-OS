@@ -143,3 +143,8 @@ DNS forwarding and WAN diagnostics implemented; 187 local tests passed. v0.1.26 
 
 ## v0.1.28-dev
 Zone management and explicit static rule expansion implemented; 195 local tests passed. v0.1.27 workflow #36 succeeded. New Linux zone packet test pending. CUP base 0.1.27-dev; signing/release pending at preparation.
+
+## v0.1.29-dev
+Runtime IPv4 address/service objects and flat groups, reference validation, bounded explicit static rule expansion and WebUI implemented. 202 local tests passed. CUP v2 base 0.1.28-dev; signing, CI and Hyper-V testing pending. Remove object-generated rules before rollback.
+
+Release preparation: v0.1.28-dev workflow #38 succeeded. v0.1.29-dev CUP signature and package verified locally; Linux integration and release CI pending.

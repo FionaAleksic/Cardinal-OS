@@ -130,8 +130,9 @@ def content(s,g,p,t,version,host,ip,iface,uptime,data):
     if s=="Monitor" and p in ("Port Statistics","Interface Status","Traffic Statistics"):
         return panel(p,port_table(data,iface,p!="Interface Status"))
     if s=="Configuration" and p=="NAT" and t=="NAT": return "<!--CARDINAL_NAT--><!--CARDINAL_DRAFT-->"
+    if s=="Configuration" and g=="Object" and t in ("Address","Address Group","Service","Service Group"): return "<!--CARDINAL_OBJECT_"+t.upper().replace(" ","_")+"--><!--CARDINAL_DRAFT-->"
     if s=="Configuration" and p=="Zone" and t=="Zone": return "<!--CARDINAL_ZONE--><!--CARDINAL_DRAFT-->"
-    if s=="Configuration" and p=="Policy Control" and t=="Policy": return "<!--CARDINAL_FIREWALL--><!--CARDINAL_ZONE_POLICY--><!--CARDINAL_DRAFT-->"
+    if s=="Configuration" and p=="Policy Control" and t=="Policy": return "<!--CARDINAL_FIREWALL--><!--CARDINAL_ZONE_POLICY--><!--CARDINAL_OBJECT_POLICY--><!--CARDINAL_DRAFT-->"
     if s=="Configuration" and p=="Interface" and t=="VLAN": return "<!--CARDINAL_NETWORK--><!--CARDINAL_DHCP--><!--CARDINAL_DRAFT-->"
     if s=="Configuration" and ((p=="Interface" and t in ("PPP","Trunk")) or (p=="Routing" and t=="Policy Route") or (p=="NAT" and t=="NAT") or (g=="Object" and t in ("Address","Address Group","Service","Service Group","Zone")) or (p=="Policy Control" and t=="Policy")):
         return "<!--CARDINAL_DRAFT-->"
