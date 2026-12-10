@@ -137,3 +137,6 @@ Dynamic DHCP WAN preview implemented; 174 local tests passed. v0.1.24 workflow #
 
 ## v0.1.26-dev
 Dynamic outbound uplink implemented; 182 local tests passed. v0.1.25 workflow #34 succeeded. New Linux packet test pending; no public Internet or Hyper-V deployment proven. Signed system CUP from 0.1.25-dev.
+
+## v0.1.27-dev
+DNS forwarding and WAN diagnostics implemented; 187 local tests passed. v0.1.26 workflow #35 succeeded. New Linux DNS packet test pending; no public Internet or Hyper-V deployment proven. Signed system CUP from 0.1.26-dev.

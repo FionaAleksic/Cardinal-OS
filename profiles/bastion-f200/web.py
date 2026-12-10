@@ -117,6 +117,7 @@ def dashboard(version,host,ip,iface,uptime,data):
     info=table(("Property","Value"),[("System Name",host),("Model","BASTION F 200"),("Firmware Version","v"+version),("Kernel",platform.release())])
     state=table(("Property","Value"),[("Web service","Online"),("System Uptime",uptime),("Current Date/Time",time.strftime("%Y-%m-%d %H:%M:%S %Z")),("Management",f"{ip}:8443 ({iface})")])
     body=panel("Virtual Device",appliance(data,iface))+'<div class="split">'+panel("Device Information",info)+panel("System Status",state)+'</div>'
+    body+="<!--CARDINAL_WAN_SUMMARY-->"
     body+=panel("Tx/Rx Statistics",port_table(data,iface,True)+'<p class="muted">Cumulative counters since interface start. Rate history not yet implemented.</p>')
     body+=panel("The Latest Logs",'<p class="muted">Log integration not implemented.</p>')
     return '<div class="dashboard"><aside class="metrics">'+metrics+'</aside><div class="widgets">'+body+'</div></div>'

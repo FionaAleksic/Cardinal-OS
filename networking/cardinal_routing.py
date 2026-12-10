@@ -456,6 +456,12 @@ class DynamicLinux:
         link=self.engine.backend.identity(c)
         if not self.engine.backend.physical(link):raise ValueError("Independent physical NIC required")
         return link
+    def counters(self,c):
+        self.identity(c)
+        rows=json.loads(self.command("ip","-j","-s","link","show","dev",c["name"]))
+        if len(rows)!=1 or rows[0].get("address")!=c["mac"]:raise ValueError("WAN counter identity changed")
+        stats=rows[0].get("stats64",rows[0].get("stats",{}))
+        return {direction:{k:stats[direction][k] for k in ("bytes","packets","errors","dropped") if type(stats[direction].get(k))==int} for direction in ("rx","tx") if isinstance(stats.get(direction),dict)}
     def ipv6_path(self,c):return Path("/proc/sys/net/ipv6/conf")/c["name"]/"disable_ipv6"
     def snapshot(self,c):
         l=self.identity(c)
@@ -600,7 +606,11 @@ class DynamicWAN:
     def status(self):
         lease=self.lease.copy() if self.lease else None
         if lease:lease["remaining"]=max(0,int(lease.pop("expires")-self.clock()))
-        return {"saved":self.saved,"running":self.proc is not None,"lease":lease,"message":self.message}
+        counters={}
+        if self.saved and self.proc and hasattr(self.backend,"counters"):
+            try:counters=self.backend.counters(self.saved)
+            except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):pass
+        return {"saved":self.saved,"running":self.proc is not None,"lease":lease,"message":self.message,"counters":counters}
 
 
 class DynamicTransit:

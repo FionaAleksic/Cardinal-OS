@@ -147,3 +147,7 @@
 ## BASTION F 200 v0.1.26-dev
 - Explicit one-LAN dynamic DHCP outbound uplink with dedicated routing table, default-deny stateful IPv4 policy, source-restricted masquerade and lease-change cleanup/rebuild.
 - Persistent dynamic uplink identity, retry/disable controls, signed system CUP from 0.1.25-dev. DNS and general dynamic policy editor deferred.
+
+## BASTION F 200 v0.1.27-dev
+- LAN-only experimental UDP/TCP DNS forwarder with automatic DHCP or manual on-link WAN servers, privilege drop, bounded requests and heartbeat expiry.
+- WAN gateway diagnostics, dashboard dynamic WAN/DNS status and cumulative traffic counters. Signed system CUP from 0.1.26-dev; no DNS cache or off-link resolver support.

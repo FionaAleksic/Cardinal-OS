@@ -69,6 +69,7 @@ jobs:
             unshare --net python3 /src/tests/verify_wan_diagnostics.py
             unshare --net python3 /src/tests/verify_dynamic_wan.py
             unshare --net python3 /src/tests/verify_firewall.py
+            unshare --net python3 /src/tests/verify_dns.py
             bash /src/build/iso-builder/build.sh
           ' 2>&1 | tee build/output/ci-build.log
       - name: Verify development image and boot catalog

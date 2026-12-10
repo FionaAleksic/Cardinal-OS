@@ -775,6 +775,23 @@ ROUTING_PAGE="/ui?section=Configuration&group=Network&page=Routing&tab=Static+Ro
 ROUTING_STATE=Path("/run/cardinal-interface/routing-status.json")
 
 WAN_STATE=Path("/run/cardinal-interface/wan-status.json")
+def wan_summary():
+    e=lambda v:html.escape(str(v),quote=True)
+    try:
+        s=json.loads(WAN_STATE.read_text())
+        if not 0<=time.time()-s["updated"]<20:raise ValueError("Stale status")
+        d=s.get("dynamic",{});u=s.get("uplink",{});ds=s.get("dns",{})
+        lease=d.get("lease") or {}
+        rows=[("WAN interface",(d.get("saved") or {}).get("name","-")),("Leased IPv4",lease.get("address","-")),("Dynamic forwarding","Active" if u.get("active") else "Inactive"),("DNS listener","Active" if ds.get("active") else "Inactive")]
+        for direction in ("rx","tx"):
+            counters=d.get("counters",{}).get(direction,{})
+            if "bytes" in counters:rows.append((direction.upper()+" bytes",counters["bytes"]))
+        r=ds.get("probe")
+        rows.append(("Last gateway check",("Reply" if r["reachable"] else "No reply") if r else "Not checked"))
+        return '<section class="panel"><h2>Dynamic WAN Status</h2><table><tbody>'+''.join('<tr><th>'+e(k)+'</th><td>'+e(v)+'</td></tr>' for k,v in rows)+'</tbody></table><a href="'+e(ROUTING_PAGE)+'">WAN configuration</a></section>'
+    except (OSError,ValueError,TypeError,KeyError):
+        return '<section class="panel"><h2>Dynamic WAN Status</h2><p>Worker unavailable.</p></section>'
+
 def wan_panel(csrf):
     e=lambda v:html.escape(str(v),quote=True)
     try:
@@ -816,7 +833,7 @@ def wan_panel(csrf):
             out+='<p>IPv4: '+e(lease["address"])+'; gateway offered: '+e(", ".join(lease["routers"]) or "-")+'; DNS offered: '+e(", ".join(lease["dns"]) or "-")+'; remaining lease seconds: '+e(lease["remaining"])+'</p>'
         out+=dynamic_form("reconnect","","Reconnect DHCP client")+dynamic_form("remove","","Remove dynamic WAN")
         u=s.get("uplink",{})
-        out+='<h3>Dynamic Outbound Uplink</h3><p>'+e(u.get("message","Not configured"))+'</p><p>Explicit opt-in allows outbound IPv4 from the selected LAN/DMZ subnet to the leased WAN, with stateful replies and masquerade. No unsolicited inbound traffic or port forwarding. DNS is not configured automatically.</p>'
+        out+='<h3>Dynamic Outbound Uplink</h3><p>'+e(u.get("message","Not configured"))+'</p><p>Explicit opt-in allows outbound IPv4 from the selected LAN/DMZ subnet to the leased WAN, with stateful replies and masquerade. No unsolicited inbound traffic or port forwarding. DNS forwarding can be configured separately below.</p>'
         def uplink_form(op,content,label):
             return f'<form method="post" action="/network/uplink-{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
         if u.get("saved"):
@@ -829,6 +846,21 @@ def wan_panel(csrf):
     elif not c and not n["pending"]:
         opts="".join(f'<option value="{e(x["name"]+"|"+x["mac"])}">{e(x["name"]+" / "+x["mac"])}</option>' for x in n.get("inventory",[]) if x.get("physical") and not x.get("protected") and not x.get("up") and not x.get("addresses") and x["name"] not in {i["name"] for i in n.get("saved",[])})
         if opts:out+=dynamic_form("save",'<label>Unused physical port <select name="nic">'+opts+'</select></label>',"Enable DHCP WAN preview")
+    if d.get("saved"):
+        ds=s.get("dns",{})
+        out+='<h3>DNS Forwarding and Connectivity</h3><p>'+e(ds.get("message","Unavailable"))+'</p><p>Only on-link IPv4 WAN DNS servers are supported. LAN-only UDP/TCP port 53. Configure the LAN DHCP pool to advertise the LAN router address as DNS before enabling dynamic WAN, or set clients manually. No cache or DNSSEC validation in CARDINAL.</p>'
+        def dns_form(op,content,label):
+            return f'<form method="post" action="/network/dns-{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
+        if ds.get("saved"):
+            out+='<p>Saved mode: '+e(ds["saved"]["mode"])+'; listener: '+e(ds.get("listen") or "-")+'; upstream: '+e(", ".join(ds.get("servers",[])) or "-")+'</p>'+dns_form("disable","","Disable DNS forwarding")
+        if s.get("uplink",{}).get("saved"):
+            out+=dns_form("save",'<label>DNS source <select name="mode"><option value="auto">WAN DHCP</option><option value="static">Manual on-link servers</option></select></label><label>Manual DNS IPv4 (comma separated) <input name="servers"></label>',"Save DNS forwarding")
+        if s.get("uplink",{}).get("active"):
+            if not ds.get("probe_running"):out+=dns_form("probe","","Check WAN gateway")
+            else:out+='<p>Gateway probe running</p>'
+            r=ds.get("probe")
+            if r:out+='<p>Gateway '+e(r["gateway"])+': '+("ICMP reply" if r["reachable"] else "No ICMP reply")+' · '+e(time.strftime("%Y-%m-%d %H:%M:%S UTC",time.gmtime(r["at"])))+'</p>'
+            out+='<p>Gateway response and DNS listener status do not prove Internet reachability.</p>'
     out+='<p><a href="'+e(ROUTING_PAGE)+'">Refresh WAN status</a></p>'
     return out+'</section>'
 
@@ -1002,6 +1034,8 @@ class Handler(BaseHTTPRequestHandler):
             data=data.replace("<!--CARDINAL_NAT-->",nat_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_FIREWALL-->" in data:
             data=data.replace("<!--CARDINAL_FIREWALL-->",firewall_panel(session[1]),1)
+        if profile=="bastion-f200" and "<!--CARDINAL_WAN_SUMMARY-->" in data:
+            data=data.replace("<!--CARDINAL_WAN_SUMMARY-->",wan_summary(),1)
         if profile=="bastion-f200" and "<!--CARDINAL_ROUTING-->" in data:
             data=data.replace("<!--CARDINAL_ROUTING-->",routing_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_NETWORK-->" in data:
@@ -1014,7 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router","/network/wan-save","/network/wan-remove","/network/wan-retry","/network/wan-probe","/network/wan-discover","/network/dynamic-save","/network/dynamic-reconnect","/network/dynamic-remove","/network/uplink-enable","/network/uplink-disable","/network/uplink-retry"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router","/network/wan-save","/network/wan-remove","/network/wan-retry","/network/wan-probe","/network/wan-discover","/network/dynamic-save","/network/dynamic-reconnect","/network/dynamic-remove","/network/uplink-enable","/network/uplink-disable","/network/uplink-retry","/network/dns-save","/network/dns-disable","/network/dns-probe"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
@@ -1161,7 +1195,7 @@ class Handler(BaseHTTPRequestHandler):
             raw=self.rfile.read(size)
             if len(raw)!=size:raise ValueError("Incomplete request")
             vals=parse_qs(raw.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=9)
-            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","enabled"} if op=="dhcp-router" else {"lan","wan","gateway"} if op=="wan-save" else {"nic"} if op=="dynamic-save" else {"lan"} if op=="uplink-enable" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"source","destination","src","dst","protocol","port","verdict","log"} if op=="fw-add" else {"id"} if op in ("fw-remove","fw-up","fw-down","nat-remove") else {"mode","lan","wan","network"}|({"protocol","external","target","internal"} if vals.get("mode")==["dnat"] else set()) if op=="nat-add" else set())
+            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","enabled"} if op=="dhcp-router" else {"lan","wan","gateway"} if op=="wan-save" else {"nic"} if op=="dynamic-save" else {"lan"} if op=="uplink-enable" else {"mode","servers"} if op=="dns-save" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"source","destination","src","dst","protocol","port","verdict","log"} if op=="fw-add" else {"id"} if op in ("fw-remove","fw-up","fw-down","nat-remove") else {"mode","lan","wan","network"}|({"protocol","external","target","internal"} if vals.get("mode")==["dnat"] else set()) if op=="nat-add" else set())
             if set(vals)!=expected or any(len(v)!=1 for v in vals.values()):raise ValueError("Invalid request fields")
             f={k:v[0] for k,v in vals.items()}
             if not hmac.compare_digest(f["csrf"].encode(),session[1].encode()):return self.respond(403,"Invalid session")
@@ -1179,6 +1213,7 @@ class Handler(BaseHTTPRequestHandler):
             elif op=="dhcp-router":
                 if f["enabled"] not in ("yes","no"):raise ValueError("Invalid router option")
                 req.update(name=f["name"],enabled=f["enabled"]=="yes")
+            elif op=="dns-save":req.update(mode=f["mode"],servers=[x.strip() for x in f["servers"].split(",") if x.strip()])
             elif op=="uplink-enable":req["lan"]=f["lan"]
             elif op=="dynamic-save":
                 name,mac=f["nic"].split("|");req.update(name=name,mac=mac)
@@ -1196,7 +1231,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError,KeyError,UnicodeError) as exc:
             return self.respond(400,'<p>'+html.escape(str(exc))+'</p><a href="'+html.escape(NETWORK_PAGE,quote=True)+'">Return to Ethernet</a>')
         except OSError:return self.respond(503,"Network worker unavailable")
-        return self.respond(303,location=NAT_PAGE if op.startswith("nat-") else FIREWALL_PAGE if op.startswith("fw-") else ROUTING_PAGE if op.startswith(("route-","wan-","dynamic-","uplink-")) else NETWORK_PAGE)
+        return self.respond(303,location=NAT_PAGE if op.startswith("nat-") else FIREWALL_PAGE if op.startswith("fw-") else ROUTING_PAGE if op.startswith(("route-","wan-","dynamic-","uplink-","dns-")) else NETWORK_PAGE)
 
     def log_message(self,fmt,*args): pass
 
