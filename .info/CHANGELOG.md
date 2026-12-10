@@ -135,3 +135,7 @@
 ## BASTION F 200 v0.1.23-dev
 - Persistent static WAN policy for one LAN/DMZ ingress, separate table 4223 and management default preservation, firewall health guard and explicit retry/removal.
 - Signed CUP v2 from v0.1.22-dev. WAN DHCP, DNS resolver and real Internet probe deferred.
+
+## BASTION F 200 v0.1.24-dev
+- Bounded WAN gateway ICMP check and read-only DHCP offer discovery, with offered IPv4, router, DNS and lease metadata. No automatic DHCP configuration.
+- Signed system CUP from 0.1.23-dev; isolated real DHCP offer test.

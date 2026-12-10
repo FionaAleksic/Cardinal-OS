@@ -315,3 +315,99 @@ class WAN:
             except Exception as exc:print("WAN cleanup failed: "+str(exc)[:160],flush=True)
         self.active=False
     def status(self):return {"saved":self.saved,"active":self.active,"message":self.message,"table":int(TABLE)}
+
+
+# WAN diagnostics: dhcpcd test mode receives offers without configuring a lease.
+def parse_offer(raw):
+    keys={"new_ip_address","new_subnet_cidr","new_subnet_mask","new_routers","new_domain_name_servers","new_dhcp_lease_time","new_dhcp_server_identifier"}
+    found={}
+    for line in raw.splitlines():
+        k,sep,v=line.strip().partition("=")
+        if sep and k in keys:
+            if k in found:raise ValueError("Duplicate DHCP offer field")
+            found[k]=v.strip("'\"").strip()
+    a=ip.IPv4Address(found["new_ip_address"])
+    prefix=found.get("new_subnet_cidr",found.get("new_subnet_mask"))
+    net=ip.IPv4Interface(f"{a}/{prefix}")
+    if a.is_unspecified or a.is_multicast or a.is_loopback or a.is_link_local or a.is_reserved or not net.network.network_address<a<net.network.broadcast_address:raise ValueError("Invalid offered address")
+    def addresses(k):
+        values=found.get(k,"").split()
+        if len(values)>8:raise ValueError("Too many offered addresses")
+        out=[]
+        for v in values:
+            addr=ip.IPv4Address(v)
+            if addr.is_unspecified or addr.is_multicast or addr.is_loopback or addr.is_reserved:raise ValueError("Invalid offered option")
+            out.append(str(addr))
+        return out
+    lease=int(found["new_dhcp_lease_time"]) if "new_dhcp_lease_time" in found else None
+    if lease is not None and not 1<=lease<=4294967295:raise ValueError("Invalid offered lifetime")
+    return {"address":str(net),"routers":addresses("new_routers"),"dns":addresses("new_domain_name_servers"),"server":addresses("new_dhcp_server_identifier"),"lease":lease}
+
+class WANDiagnostics:
+    def __init__(self,wan,root,runner=None,clock=time.monotonic):
+        self.wan=wan;self.root=root;self.clock=clock
+        self.runner=runner or self.launch
+        self.proc=None;self.file=None;self.deadline=0;self.kind=None;self.identity=None
+        self.result=None;self.message="No WAN diagnostic performed";self.last=-60
+    def launch(self,args,output):
+        return subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=output,stderr=subprocess.STDOUT,start_new_session=True)
+    def start(self,req):
+        op=req.get("action")
+        if op not in ("wan-probe","wan-discover") or set(req)!={"action"}:raise ValueError("Invalid diagnostic request")
+        if self.proc is not None:raise ValueError("Diagnostic already running")
+        if self.clock()-self.last<10:raise ValueError("Wait 10 seconds between diagnostics")
+        c=self.wan.saved
+        if not c:raise ValueError("Save static WAN policy first")
+        self.wan.health()
+        self.identity=json.loads(json.dumps(c))
+        w=c["wan"];name=w["name"]
+        if not NAME.fullmatch(name):raise ValueError("Invalid interface")
+        if op=="wan-probe":
+            args=["ping","-4","-n","-I",name,"-c","2","-W","2",c["gateway"]]
+            timeout=8
+        else:
+            # Empty config, explicit NIC, no system hooks except the packaged TEST
+            # output hook. TEST never requests/installs a lease.
+            args=["/usr/sbin/dhcpcd","-4","-T","-B","-L","-f","/dev/null","-t","12","-o","subnet_mask","-o","routers","-o","domain_name_servers","-o","dhcp_lease_time","-o","dhcp_server_identifier",name]
+            timeout=18
+        import tempfile
+        self.file=tempfile.TemporaryFile(dir=self.root)
+        try:self.proc=self.runner(args,self.file)
+        except Exception:self.file.close();self.file=None;raise
+        self.kind=op;self.deadline=self.clock()+timeout;self.last=self.clock()
+        self.result=None;self.message="Diagnostic running"
+    def stop(self,message="Diagnostic cancelled"):
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                if isinstance(self.proc,subprocess.Popen) and self.runner==self.launch:
+                    import os,signal
+                    try:os.killpg(self.proc.pid,signal.SIGKILL)
+                    except ProcessLookupError:pass
+                else:self.proc.kill()
+                self.proc.wait(timeout=3)
+            self.proc=None
+        if self.file is not None:self.file.close();self.file=None
+        self.message=message
+    def tick(self):
+        if self.proc is None:return
+        try:
+            if self.wan.saved!=self.identity:raise ValueError("WAN configuration changed")
+            if self.file.seek(0,2)>65536:raise ValueError("Diagnostic output exceeds limit")
+            self.wan.health()
+            rc=self.proc.poll()
+            if rc is None:
+                if self.clock()>=self.deadline:self.stop("Diagnostic timed out")
+                return
+            self.file.seek(0)
+            raw=self.file.read(65537)
+            if len(raw)>65536:raise ValueError("Diagnostic output exceeds limit")
+            if self.kind=="wan-probe":
+                self.result={"gateway":self.identity["gateway"],"reachable":rc==0}
+                self.stop("Gateway responded" if rc==0 else "No ICMP reply from gateway")
+            elif rc==0:
+                self.result=parse_offer(raw.decode("utf-8",errors="replace"))
+                self.stop("DHCP offer received; not applied")
+            else:self.stop("No DHCP offer received")
+        except Exception as exc:self.stop("Diagnostic stopped: "+str(exc)[:120])
+    def status(self):
+        return {"running":self.proc is not None,"kind":self.kind,"result":self.result,"message":self.message,"identity":self.identity}

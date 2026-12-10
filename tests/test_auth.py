@@ -216,6 +216,12 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             net.assert_not_called()
                             self.assertEqual(req("POST","/network/wan-save",wan,session)[0],303)
                             net.assert_called_once_with({"action":"wan-save","lan":"eth1","wan":"eth2","gateway":"198.51.100.254"})
+                            net.reset_mock()
+                            self.assertEqual(req("POST","/network/wan-discover",{"csrf":"bad"},session)[0],403)
+                            net.assert_not_called()
+                            self.assertEqual(req("POST","/network/wan-discover",{"csrf":stored[1]},session)[0],303)
+                            net.assert_called_once_with({"action":"wan-discover"})
+
 
 
 

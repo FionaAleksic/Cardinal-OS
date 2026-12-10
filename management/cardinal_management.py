@@ -785,10 +785,21 @@ def wan_panel(csrf):
     token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
     def form(op,content,label):
         return f'<form method="post" action="/network/wan-{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
-    out='<section class="panel"><h2>WAN Policy Routing (IPv4)</h2><p>'+e(s["message"])+'</p><p>Separate table 4223 for traffic entering one selected LAN/DMZ interface. More-specific main routes remain in effect. Management-originated traffic keeps the main table. No Internet reachability probe. Disable forwarding before changes.</p>'
+    out='<section class="panel"><h2>WAN Policy Routing (IPv4)</h2><p>'+e(s["message"])+'</p><p>Separate table 4223 for traffic entering one selected LAN/DMZ interface. More-specific main routes remain in effect. Management-originated traffic keeps the main table. Gateway ICMP and DHCP offer diagnostics are available; no Internet reachability proof. Disable forwarding before changes.</p>'
     c=s["saved"]
     if c:
         out+='<p>LAN/DMZ: '+e(c["lan"]["name"])+' · WAN: '+e(c["wan"]["name"])+' · Gateway: '+e(c["gateway"])+' · '+("Active" if s["active"] else "Inactive")+'</p>'+form("retry","","Retry saved WAN policy")+form("remove","","Remove WAN policy")
+        d=s.get("diagnostic",{})
+        if d.get("identity") not in (None,c):d={}
+        out+='<h3>WAN Diagnostics</h3><p>'+e(d.get("message","No diagnostic performed"))+'</p>'
+        if not d.get("running"):
+            out+=form("probe","","Check upstream gateway")+form("discover","","Discover DHCP offer (read-only)")
+        r=d.get("result")
+        if r:
+            if d.get("kind")=="wan-probe":out+='<p>Gateway '+e(r["gateway"])+': '+("ICMP reply" if r["reachable"] else "No ICMP reply")+'</p>'
+            else:
+                out+='<p>Offered IPv4: '+e(r["address"])+'; routers: '+e(", ".join(r["routers"]) or "-")+'; DNS: '+e(", ".join(r["dns"]) or "-")+'; server: '+e(", ".join(r["server"]) or "-")+'; lease seconds: '+e(r["lease"])+'</p><p>Offer only. No lease acquired or settings applied.</p>'
+        out+='<p><a href="'+e(ROUTING_PAGE)+'">Refresh diagnostic status</a></p>'
     elif not n["pending"]:
         lan="".join(f'<option value="{e(c["name"])}">{e(c["name"]+" / "+c["address"])}</option>' for c in n["committed"] if c["role"] in ("LAN","DMZ"))
         wan="".join(f'<option value="{e(c["name"])}">{e(c["name"]+" / "+c["address"])}</option>' for c in n["committed"] if c["role"]=="WAN")
@@ -975,7 +986,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router","/network/wan-save","/network/wan-remove","/network/wan-retry"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router","/network/wan-save","/network/wan-remove","/network/wan-retry","/network/wan-probe","/network/wan-discover"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()

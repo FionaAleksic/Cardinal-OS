@@ -128,3 +128,6 @@ NAT and DHCP gateway advertisement implemented; 153 local tests passed. v0.1.21 
 
 ## v0.1.23-dev
 Static WAN policy routing implemented; 160 local tests passed. v0.1.22 workflow #29 succeeded. Signed system CUP from 0.1.22-dev. Actual Linux policy routing CI and Hyper-V Internet tests pending.
+
+## v0.1.24-dev
+WAN diagnostics implemented; 168 local tests passed. v0.1.23 workflow #31 succeeded. Signed system CUP from v0.1.23-dev. Real Linux DHCP discovery CI pending, full dynamic WAN configuration, DNS resolver and Hyper-V testing pending.
