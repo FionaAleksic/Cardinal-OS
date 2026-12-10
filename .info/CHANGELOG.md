@@ -143,3 +143,7 @@
 ## BASTION F 200 v0.1.25-dev
 - Active IPv4 DHCP WAN preview on one unused port: persistent name/MAC, validated lease address application, client renewal/rebind, expiry cleanup, reconnect and status.
 - Signed system CUP from 0.1.24-dev. No dynamic forwarding/NAT or default route activation yet.
+
+## BASTION F 200 v0.1.26-dev
+- Explicit one-LAN dynamic DHCP outbound uplink with dedicated routing table, default-deny stateful IPv4 policy, source-restricted masquerade and lease-change cleanup/rebuild.
+- Persistent dynamic uplink identity, retry/disable controls, signed system CUP from 0.1.25-dev. DNS and general dynamic policy editor deferred.

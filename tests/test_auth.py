@@ -229,6 +229,15 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             net.assert_not_called()
                             self.assertEqual(req("POST","/network/dynamic-save",dynamic,session)[0],303)
                             net.assert_called_once_with({"action":"dynamic-save","name":"eth2","mac":"02:00:00:00:00:02"})
+                            net.reset_mock()
+                            uplink={"csrf":"bad","lan":"eth1"}
+                            self.assertEqual(req("POST","/network/uplink-enable",uplink,session)[0],403)
+                            uplink["csrf"]=stored[1]
+                            self.assertEqual(req("POST","/network/uplink-enable",uplink,session,"https://wrong.example")[0],403)
+                            net.assert_not_called()
+                            self.assertEqual(req("POST","/network/uplink-enable",uplink,session)[0],303)
+                            net.assert_called_once_with({"action":"uplink-enable","lan":"eth1"})
+
 
 
 

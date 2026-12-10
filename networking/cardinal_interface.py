@@ -320,7 +320,7 @@ def main():
     import sys
     sys.path.insert(0,"/usr/local/lib/cardinal")
     from cardinal_dhcp import DHCP
-    from cardinal_routing import Routing,LinuxRoutes,WAN,LinuxWAN,WANDiagnostics,DynamicWAN,DynamicLinux
+    from cardinal_routing import Routing,LinuxRoutes,WAN,LinuxWAN,WANDiagnostics,DynamicWAN,DynamicLinux,DynamicTransit
     from cardinal_firewall import Firewall,Nft
     from cardinal_nat import NAT
     import signal
@@ -341,8 +341,9 @@ def main():
     wan=WAN(engine,atomic,LinuxWAN(command))
     diagnostics=WANDiagnostics(wan,ROOT)
     dynamic=DynamicWAN(engine,atomic,DynamicLinux(engine,command))
+    uplink=DynamicTransit(engine,atomic,dynamic,LinuxWAN(command),Nft())
     firewall=Firewall(engine,atomic,nat=nat,wan=wan)
-    routing=Routing(engine,atomic,LinuxRoutes(command),forwarding_allowed=lambda:firewall.active)
+    routing=Routing(engine,atomic,LinuxRoutes(command),forwarding_allowed=lambda:firewall.active or uplink.active)
     stopping=False
     def stop_signal(*_):
         nonlocal stopping
@@ -352,13 +353,14 @@ def main():
     try:
         routing.boot()
         wan.boot()
-        if dynamic.saved or dynamic.record:
+        if dynamic.saved or dynamic.record or uplink.saved or uplink.record:
             if firewall.saved['enabled']:
                 firewall.saved['enabled']=False
                 atomic(firewall.path,firewall.saved)
             dynamic.boot()
         firewall.boot()
-        serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,grp,lambda:stopping)
+        if uplink.saved:uplink.tick()
+        serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,grp,lambda:stopping)
     finally:
         try:firewall.stop()
         finally:
@@ -369,7 +371,7 @@ def main():
             routing.stop()
             dhcp.runner.stop()
 
-def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,grp,stopping):
+def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,grp,stopping):
     path=ROOT/"control.sock";path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as server:
         server.bind(str(path));os.chown(path,0,grp.getgrnam("cardinal-web").gr_gid);path.chmod(0o660)
@@ -380,15 +382,16 @@ def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,grp,stopping)
             wan.tick()
             diagnostics.tick()
             dynamic.tick()
-            firewall.tick()
+            if dynamic.saved or uplink.saved or uplink.record:uplink.tick()
+            else:firewall.tick()
             dhcp.tick()
             routing.tick()
             engine.publish()
             atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
             atomic(ROOT/"routing-status.json",{"updated":time.time(),**routing.status()},0o644)
-            atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status()},0o644)
+            atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status(),"dynamic_uplink_active":uplink.active},0o644)
             atomic(ROOT/"nat-status.json",{"updated":time.time(),**nat.status(firewall)},0o644)
-            atomic(ROOT/"wan-status.json",{"updated":time.time(),**wan.status(),"diagnostic":diagnostics.status(),"dynamic":dynamic.status()},0o644)
+            atomic(ROOT/"wan-status.json",{"updated":time.time(),**wan.status(),"diagnostic":diagnostics.status(),"dynamic":dynamic.status(),"uplink":uplink.status()},0o644)
             try:conn,_=server.accept()
             except socket.timeout:continue
             with conn:
@@ -401,12 +404,21 @@ def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,grp,stopping)
                     if Path("/run/cardinal-update/network-maintenance").exists():raise ValueError("Firmware maintenance in progress")
                     op=req.get("action")
                     if diagnostics.proc is not None and op!="fw-disable":raise ValueError("Finish the WAN diagnostic before changing network services")
-                    if isinstance(op,str) and op.startswith("dynamic-"):
+                    if isinstance(op,str) and op.startswith("uplink-"):
+                        if firewall.saved["enabled"] or wan.saved or engine.state["pending"]:raise ValueError("Disable static forwarding and WAN policy first")
+                        if op=="uplink-enable" and routing.saved:raise ValueError("Remove static routes before enabling dynamic uplink")
+                        uplink.change(req)
+                        reply={"ok":True,"message":uplink.message}
+                    elif op=="fw-disable" and (uplink.saved or uplink.record):
+                        uplink.change({"action":"uplink-disable"})
+                        reply={"ok":True,"message":uplink.message}
+                    elif isinstance(op,str) and op.startswith("dynamic-"):
+                        if op=="dynamic-remove" and (uplink.saved or uplink.record):raise ValueError("Disable dynamic uplink before removing port")
                         if firewall.saved["enabled"] or engine.state["pending"]:raise ValueError("Disable forwarding and finish interface trials first")
                         if op=="dynamic-save" and wan.saved:raise ValueError("Remove static WAN policy before dynamic WAN preview")
                         dynamic.change(req)
                         reply={"ok":True,"message":dynamic.message}
-                    elif (dynamic.saved or dynamic.record) and op!="fw-disable":
+                    elif (dynamic.saved or dynamic.record or uplink.saved or uplink.record) and op!="fw-disable":
                         raise ValueError("Remove dynamic WAN preview before other network changes")
                     elif isinstance(op,str) and op.startswith("fw-"):
                         firewall.change(req)
@@ -444,15 +456,16 @@ def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,grp,stopping)
                 wan.tick()
                 diagnostics.tick()
                 dynamic.tick()
-                firewall.tick()
+                if dynamic.saved or uplink.saved or uplink.record:uplink.tick()
+                else:firewall.tick()
                 dhcp.tick()
                 routing.tick()
                 engine.publish()
                 atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
                 atomic(ROOT/"routing-status.json",{"updated":time.time(),**routing.status()},0o644)
-                atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status()},0o644)
+                atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status(),"dynamic_uplink_active":uplink.active},0o644)
                 atomic(ROOT/"nat-status.json",{"updated":time.time(),**nat.status(firewall)},0o644)
-                atomic(ROOT/"wan-status.json",{"updated":time.time(),**wan.status(),"diagnostic":diagnostics.status(),"dynamic":dynamic.status()},0o644)
+                atomic(ROOT/"wan-status.json",{"updated":time.time(),**wan.status(),"diagnostic":diagnostics.status(),"dynamic":dynamic.status(),"uplink":uplink.status()},0o644)
                 try:conn.sendall(json.dumps(reply).encode()+b"\n")
                 except OSError:pass
 

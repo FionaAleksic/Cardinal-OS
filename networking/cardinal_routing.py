@@ -449,7 +449,7 @@ def lease_event(event,name,now):
     return lease
 
 class DynamicLinux:
-    def __init__(self,engine,command):self.engine=engine;self.command=command
+    def __init__(self,engine,command):self.engine=engine;self.command=command;self.owned_route=lambda row:False
     def identity(self,c,require_management=True):
         if require_management and not self.engine.backend.management_ready():raise ValueError("Management unavailable")
         if c["name"] in self.engine.desired or c["name"] in self.engine.state["committed"] or self.engine.state["pending"]:raise ValueError("Port is already managed or trial active")
@@ -476,7 +476,7 @@ class DynamicLinux:
         if "UP" not in l.get("flags",[]):raise ValueError("WAN link administratively down")
         addresses=[f'{a["local"]}/{a["prefixlen"]}' for a in l.get("addr_info",[]) if a.get("family")=="inet"]
         if len(addresses)!=len(l.get("addr_info",[])) or addresses!=([owned] if owned else []):raise ValueError("Unexpected WAN addresses")
-        if any(r.get("dev")==c["name"] and r.get("protocol")!="kernel" for r in self.engine.backend.routes()):raise ValueError("Unexpected WAN route")
+        if any(r.get("dev")==c["name"] and r.get("protocol")!="kernel" and not self.owned_route(r) for r in self.engine.backend.routes()):raise ValueError("Unexpected WAN route")
     def validate_address(self,c,address):
         net=ip.IPv4Interface(address).network
         for link in self.engine.backend.links():
@@ -484,7 +484,7 @@ class DynamicLinux:
             for a in link.get("addr_info",[]):
                 if a.get("family")=="inet" and net.overlaps(ip.IPv4Interface(f'{a["local"]}/{a["prefixlen"]}').network):raise ValueError("DHCP subnet overlaps existing interface")
         for row in self.engine.backend.routes():
-            if row.get("dev")==c["name"] and row.get("protocol")=="kernel":continue
+            if row.get("dev")==c["name"] and (row.get("protocol")=="kernel" or self.owned_route(row)):continue
             dst=row.get("dst","default")
             if dst not in ("default","0.0.0.0/0") and net.overlaps(ip.IPv4Network(dst,strict=False)):raise ValueError("DHCP subnet overlaps existing route")
     def replace(self,c,old,new):
@@ -516,6 +516,7 @@ class DynamicWAN:
         self.record=json.loads(self.journal.read_text()) if self.journal.exists() else None
         self.proc=None;self.lease=None;self.message="Dynamic WAN disabled";self.last_event=None
         self.runner=runner or self.launch
+        self.before_change=lambda:None
     def launch(self,args):
         return subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     def save_record(self):
@@ -530,6 +531,7 @@ class DynamicWAN:
                 else:self.proc.kill()
                 self.proc.wait(timeout=3)
             self.proc=None
+        self.before_change()
         self.lease=None
         if self.record:
             self.backend.restore(self.record["identity"],self.record["snapshot"],self.record["owned"])
@@ -573,6 +575,8 @@ class DynamicWAN:
     def update(self,lease):
         old=self.lease["address"] if self.lease else None
         new=lease["address"] if lease else None
+        if old!=new or (self.lease or {}).get("routers")!=(lease or {}).get("routers"):
+            self.before_change()
         # Record both addresses before the non-atomic kernel transition.
         if new:self.backend.validate_address(self.saved,new)
         self.record["owned"]=sorted(set(x for x in (old,new) if x));self.save_record()
@@ -597,3 +601,107 @@ class DynamicWAN:
         lease=self.lease.copy() if self.lease else None
         if lease:lease["remaining"]=max(0,int(lease.pop("expires")-self.clock()))
         return {"saved":self.saved,"running":self.proc is not None,"lease":lease,"message":self.message}
+
+
+class DynamicTransit:
+    """One explicit outbound LAN->DHCP WAN policy, separate from static policies."""
+    def __init__(self,engine,atomic,dynamic,routes,nft):
+        self.engine=engine;self.atomic=atomic;self.dynamic=dynamic;self.routes=routes;self.nft=nft
+        self.path=engine.persistent/"dynamic-uplink.json"
+        self.journal=engine.root/"dynamic-uplink-runtime.json"
+        self.saved=json.loads(self.path.read_text()) if self.path.exists() else None
+        self.record=json.loads(self.journal.read_text()) if self.journal.exists() else None
+        self.active=False;self.message="Dynamic forwarding disabled";self.last=0;self.failed=None
+        dynamic.before_change=self.stop
+        dynamic.backend.owned_route=self.owned_route
+    def owned_route(self,row):
+        if not self.record or str(row.get("table"))!=TABLE:return False
+        return any(self.routes.route_matches(row,self.record,i) for i in range(2))
+    def lan_config(self,name):
+        cfg=self.engine.desired.get(name)
+        if not cfg or cfg["role"] not in ("LAN","DMZ") or self.engine.state["committed"].get(name,{}).get("config")!=cfg:
+            raise ValueError("Select a confirmed LAN/DMZ")
+        self.engine.verify(cfg)
+        return cfg
+    def candidate(self):
+        if not self.saved or not self.dynamic.saved or self.saved["wan"]!=self.dynamic.saved:raise ValueError("Dynamic WAN identity changed")
+        if self.engine.state["pending"] or not self.engine.backend.management_ready():raise ValueError("Management not ready or trial active")
+        lan=self.lan_config(self.saved["lan"]["name"])
+        if lan!=self.saved["lan"]:raise ValueError("LAN identity changed")
+        d=self.dynamic;lease=d.lease
+        if not d.proc or not lease or d.clock()>=lease["expires"] or not lease["routers"]:raise ValueError("Waiting for valid DHCP lease and gateway")
+        d.backend.check(d.saved,lease["address"])
+        w={**d.saved,"role":"WAN","address":lease["address"]}
+        c=normalize_wan({"action":"wan-save","lan":lan["name"],"wan":w["name"],"gateway":lease["routers"][0]},{lan["name"]:lan,w["name"]:w})
+        if not self.routes.reverse_path_ok(c):raise ValueError("Strict WAN reverse-path filter; loose/off required")
+        indices=[]
+        for cfg in (lan,d.saved):
+            link=self.engine.backend.identity(cfg)
+            if "UP" not in link.get("flags",[]) or "LOWER_UP" not in link.get("flags",[]) or link.get("master") or len(link.get("addr_info",[]))!=1:raise ValueError("Data port not ready")
+            idx=link.get("ifindex")
+            if type(idx)!=int or idx<=0:raise ValueError("Invalid interface index")
+            indices.append(idx)
+        if indices[0]==indices[1]:raise ValueError("Duplicate interface indices")
+        return c,indices
+    def stop(self):
+        if not (self.saved or self.record or self.active):return
+        self.active=False
+        self.nft.forward(False)
+        try:self.nft.refresh([])
+        except Exception:pass
+        if self.record:
+            self.routes.remove(self.record)
+            # Verify reserved state is empty; foreign entries are not deleted.
+            if self.routes.routes() or any(r.get("priority") in PRIOS for r in self.routes.rules()):raise ValueError("WAN route cleanup incomplete; local recovery required")
+            self.record=None;self.atomic(self.journal,None)
+    def install(self,c,indices):
+        if __package__:
+            from .cardinal_firewall import compile_dynamic
+        else:
+            from cardinal_firewall import compile_dynamic
+        self.stop()
+        self.routes.check(c)
+        self.record=c;self.atomic(self.journal,c)
+        self.routes.install(c)
+        raw=compile_dynamic(c)
+        self.nft.script(raw,True);self.nft.script(raw)
+        self.nft.refresh(indices)
+        self.nft.forward(True);self.active=True;self.message="Dynamic outbound policy active"
+    def tick(self):
+        if not self.saved:return
+        c=None
+        try:
+            c,indices=self.candidate()
+            if self.failed==c:
+                if self.active or self.record:self.stop()
+                return
+            if self.active and self.record==c:
+                self.routes.check(c,True)
+                if time.monotonic()-self.last>=2:self.nft.refresh(indices);self.last=time.monotonic()
+            else:
+                self.install(c,indices);self.last=time.monotonic()
+            self.failed=None
+        except Exception as exc:
+            self.message=str(exc)[:160]
+            if c is not None:self.failed=c
+            if self.active or self.record:
+                if self.failed is None:self.failed=self.record
+                try:self.stop()
+                except Exception as cleanup:self.message="Local recovery required: "+str(cleanup)[:120]
+    def change(self,req):
+        op=req.get("action")
+        if op=="uplink-enable":
+            if set(req)!={"action","lan"} or self.saved or not self.dynamic.saved:raise ValueError("Select dynamic WAN and remove existing uplink first")
+            lan=self.lan_config(req["lan"])
+            c={"lan":lan,"wan":self.dynamic.saved.copy()}
+            self.atomic(self.path,c);self.saved=c;self.failed=None
+            self.tick()
+        elif op=="uplink-disable":
+            if set(req)!={"action"}:raise ValueError("Invalid disable request")
+            self.stop();self.atomic(self.path,None);self.saved=None;self.failed=None;self.message="Dynamic forwarding disabled"
+        elif op=="uplink-retry":
+            if set(req)!={"action"} or not self.saved:raise ValueError("No dynamic uplink")
+            self.stop();self.failed=None;self.tick()
+        else:raise ValueError("Unknown dynamic uplink request")
+    def status(self):
+        return {"saved":self.saved,"active":self.active,"message":self.message,"gateway":self.record["gateway"] if self.active else None}

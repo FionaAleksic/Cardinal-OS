@@ -806,7 +806,7 @@ def wan_panel(csrf):
         if lan and wan:out+=form("save",'<label>LAN/DMZ <select name="lan">'+lan+'</select></label><label>Static WAN <select name="wan">'+wan+'</select></label><label>Upstream gateway <input name="gateway" required></label>',"Save WAN policy")
         else:out+='<p>Confirm a LAN/DMZ and static WAN first.</p>'
     d=s.get("dynamic",{})
-    out+='<h3>Dynamic WAN Interface (DHCP preview)</h3><p>'+e(d.get("message","Unavailable"))+'</p><p>Uses a free physical port and applies a validated IPv4 lease. No forwarding, default route or DNS changes. Remove static WAN policy and disable forwarding before use.</p>'
+    out+='<h3>Dynamic WAN Interface (DHCP)</h3><p>'+e(d.get("message","Unavailable"))+'</p><p>Uses a free physical port and applies a validated IPv4 lease. Management default route and DNS stay unchanged. Remove static WAN policy and disable static forwarding before use.</p>'
     def dynamic_form(op,content,label):
         return f'<form method="post" action="/network/dynamic-{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
     if d.get("saved"):
@@ -815,6 +815,17 @@ def wan_panel(csrf):
         if lease:
             out+='<p>IPv4: '+e(lease["address"])+'; gateway offered: '+e(", ".join(lease["routers"]) or "-")+'; DNS offered: '+e(", ".join(lease["dns"]) or "-")+'; remaining lease seconds: '+e(lease["remaining"])+'</p>'
         out+=dynamic_form("reconnect","","Reconnect DHCP client")+dynamic_form("remove","","Remove dynamic WAN")
+        u=s.get("uplink",{})
+        out+='<h3>Dynamic Outbound Uplink</h3><p>'+e(u.get("message","Not configured"))+'</p><p>Explicit opt-in allows outbound IPv4 from the selected LAN/DMZ subnet to the leased WAN, with stateful replies and masquerade. No unsolicited inbound traffic or port forwarding. DNS is not configured automatically.</p>'
+        def uplink_form(op,content,label):
+            return f'<form method="post" action="/network/uplink-{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
+        if u.get("saved"):
+            out+='<p>LAN: '+e(u["saved"]["lan"]["name"])+'; gateway: '+e(u.get("gateway") or "-")+'; '+("Active" if u["active"] else "Inactive")+'</p>'
+            out+=uplink_form("disable","","Disable dynamic forwarding")+uplink_form("retry","","Retry dynamic uplink")
+        elif not c and not n["pending"]:
+            opts="".join(f'<option value="{e(x["name"])}">{e(x["name"]+" / "+x["address"])}</option>' for x in n["committed"] if x["role"] in ("LAN","DMZ"))
+            if opts:out+=uplink_form("enable",'<label>Confirmed LAN/DMZ <select name="lan">'+opts+'</select></label>',"Enable outbound IPv4 and masquerade")
+
     elif not c and not n["pending"]:
         opts="".join(f'<option value="{e(x["name"]+"|"+x["mac"])}">{e(x["name"]+" / "+x["mac"])}</option>' for x in n.get("inventory",[]) if x.get("physical") and not x.get("protected") and not x.get("up") and not x.get("addresses") and x["name"] not in {i["name"] for i in n.get("saved",[])})
         if opts:out+=dynamic_form("save",'<label>Unused physical port <select name="nic">'+opts+'</select></label>',"Enable DHCP WAN preview")
@@ -874,7 +885,10 @@ def firewall_panel(csrf):
         if i<len(s["rules"]):actions+=form("down",field,"Move down")
         vals=[i,r["source"]["role"]+" / "+r["source"]["name"],r["destination"]["role"]+" / "+r["destination"]["name"],r["src"],r["dst"],r["protocol"]+" "+r["port"],r["verdict"],"Yes" if r["log"] else "No",c.get("packets","-")]
         rows.append("<tr>"+''.join("<td>"+e(v)+"</td>" for v in vals)+"<td>"+actions+"</td></tr>")
-    out='<section class="panel"><h2>IPv4 Security Policy — Forwarding</h2><p>'+e(s["message"])+'</p><p>Forwarding: '+("Active" if s["active"] else "Disabled")+'; saved intent: '+("Enabled" if s["enabled"] else "Disabled")+'. Default deny. Established/related return traffic for allowed interface pairs precedes user rules. Existing sessions can survive edits. Local input/output, IPv6 and NAT are not managed here. Use only in an isolated lab.</p><p><a href="'+e(FIREWALL_PAGE)+'">Refresh counters</a> · Counters reset on policy reload; logs are rate limited in kernel journal.</p>'
+    out='<section class="panel"><h2>IPv4 Security Policy — Forwarding</h2><p>'+e(s["message"])+'</p><p>Forwarding: '+("Active" if s["active"] else "Disabled")+'; saved intent: '+("Enabled" if s["enabled"] else "Disabled")+'. Default deny. Established/related return traffic for allowed interface pairs precedes user rules. Existing sessions can survive edits. Local input/output, IPv6 and NAT are not managed here. Dynamic outbound uplink is managed separately under Routing / Static Route. Use only in an isolated lab.</p><p><a href="'+e(FIREWALL_PAGE)+'">Refresh counters</a> · Counters reset on policy reload; logs are rate limited in kernel journal.</p>'
+    if s.get("dynamic_uplink_active"):
+        out+='<p>Dynamic outbound forwarding is ACTIVE. Use WAN Policy Routing to configure it; static rules below are inactive.</p>'+form("disable","","Disable dynamic forwarding")
+        return out+'</section>'
     out+=form("disable" if s["active"] or s["enabled"] else "enable","","Disable forwarding" if s["active"] or s["enabled"] else "Enable IPv4 forwarding")
     if s["enabled"] and not s["active"]:out+=form("retry","","Retry saved policy")
     out+='<table><thead><tr><th>#</th><th>From zone / port</th><th>To zone / port</th><th>Source CIDR</th><th>Destination CIDR</th><th>Service</th><th>Action</th><th>Log</th><th>Packets</th><th>Actions</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="10">No rules; default deny</td></tr>')+'</tbody></table>'
@@ -1000,7 +1014,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router","/network/wan-save","/network/wan-remove","/network/wan-retry","/network/wan-probe","/network/wan-discover","/network/dynamic-save","/network/dynamic-reconnect","/network/dynamic-remove"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router","/network/wan-save","/network/wan-remove","/network/wan-retry","/network/wan-probe","/network/wan-discover","/network/dynamic-save","/network/dynamic-reconnect","/network/dynamic-remove","/network/uplink-enable","/network/uplink-disable","/network/uplink-retry"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
@@ -1147,7 +1161,7 @@ class Handler(BaseHTTPRequestHandler):
             raw=self.rfile.read(size)
             if len(raw)!=size:raise ValueError("Incomplete request")
             vals=parse_qs(raw.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=9)
-            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","enabled"} if op=="dhcp-router" else {"lan","wan","gateway"} if op=="wan-save" else {"nic"} if op=="dynamic-save" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"source","destination","src","dst","protocol","port","verdict","log"} if op=="fw-add" else {"id"} if op in ("fw-remove","fw-up","fw-down","nat-remove") else {"mode","lan","wan","network"}|({"protocol","external","target","internal"} if vals.get("mode")==["dnat"] else set()) if op=="nat-add" else set())
+            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","enabled"} if op=="dhcp-router" else {"lan","wan","gateway"} if op=="wan-save" else {"nic"} if op=="dynamic-save" else {"lan"} if op=="uplink-enable" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"source","destination","src","dst","protocol","port","verdict","log"} if op=="fw-add" else {"id"} if op in ("fw-remove","fw-up","fw-down","nat-remove") else {"mode","lan","wan","network"}|({"protocol","external","target","internal"} if vals.get("mode")==["dnat"] else set()) if op=="nat-add" else set())
             if set(vals)!=expected or any(len(v)!=1 for v in vals.values()):raise ValueError("Invalid request fields")
             f={k:v[0] for k,v in vals.items()}
             if not hmac.compare_digest(f["csrf"].encode(),session[1].encode()):return self.respond(403,"Invalid session")
@@ -1165,6 +1179,7 @@ class Handler(BaseHTTPRequestHandler):
             elif op=="dhcp-router":
                 if f["enabled"] not in ("yes","no"):raise ValueError("Invalid router option")
                 req.update(name=f["name"],enabled=f["enabled"]=="yes")
+            elif op=="uplink-enable":req["lan"]=f["lan"]
             elif op=="dynamic-save":
                 name,mac=f["nic"].split("|");req.update(name=name,mac=mac)
             elif op=="wan-save":req.update({k:f[k] for k in ("lan","wan","gateway")})
@@ -1181,7 +1196,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError,KeyError,UnicodeError) as exc:
             return self.respond(400,'<p>'+html.escape(str(exc))+'</p><a href="'+html.escape(NETWORK_PAGE,quote=True)+'">Return to Ethernet</a>')
         except OSError:return self.respond(503,"Network worker unavailable")
-        return self.respond(303,location=NAT_PAGE if op.startswith("nat-") else FIREWALL_PAGE if op.startswith("fw-") else ROUTING_PAGE if op.startswith(("route-","wan-","dynamic-")) else NETWORK_PAGE)
+        return self.respond(303,location=NAT_PAGE if op.startswith("nat-") else FIREWALL_PAGE if op.startswith("fw-") else ROUTING_PAGE if op.startswith(("route-","wan-","dynamic-","uplink-")) else NETWORK_PAGE)
 
     def log_message(self,fmt,*args): pass
 

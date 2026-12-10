@@ -85,6 +85,61 @@ try:
     n.install([allow_out],compile_nat([{**out,"mode":"snat"}]));n.refresh(indices)
     exchange(1,0,"198.51.100.2",8080,"198.51.100.1")
     print("Isolated nftables NAT packet tests passed")
+    # Exercise the actual dynamic transit controller in the same isolated
+    # router namespace, with a synthetic lease (DHCP ACK/renewal is tested
+    # separately by verify_dynamic_wan.py).
+    import tempfile
+    from types import SimpleNamespace
+    from networking.cardinal_routing import DynamicTransit,DynamicLinux,LinuxWAN
+    from networking.cardinal_interface import atomic
+    n.forward(False)
+    for iface in ("ra","rb"):
+        Path("/proc/sys/net/ipv6/conf",iface,"disable_ipv6").write_text("1")
+    for iface in ("all","rb"):
+        Path("/proc/sys/net/ipv4/conf",iface,"rp_filter").write_text("0")
+    cmd("ip","link","add","mgdyn","type","dummy")
+    cmd("ip","addr","add","10.77.0.1/24","dev","mgdyn")
+    cmd("ip","link","set","mgdyn","up")
+    cmd("ip","route","add","default","via","10.77.0.254","dev","mgdyn")
+    upstream=("nsenter","-t",str(children[1].pid),"-n")
+    cmd(*upstream,"ip","addr","add","203.0.113.8/32","dev","lo")
+    def observed_links():return json.loads(cmd("ip","-j","-d","address","show"))
+    def identity(c):
+        link=next(x for x in observed_links() if x["ifname"]==c["name"])
+        assert link["address"]==c["mac"]
+        return link
+    lan={**ifs["ra"],"mac":next(x["address"] for x in observed_links() if x["ifname"]=="ra")}
+    ident={"name":"rb","mac":next(x["address"] for x in observed_links() if x["ifname"]=="rb")}
+    net=SimpleNamespace(management_ready=lambda:True,identity=identity,physical=lambda x:True,links=observed_links,routes=lambda:json.loads(cmd("ip","-j","-4","route","show","table","all")))
+    with tempfile.TemporaryDirectory() as tmp:
+        root=Path(tmp);run=root/"run";run.mkdir();state=root/"state";state.mkdir()
+        engine=SimpleNamespace(root=run,persistent=state,desired={"ra":lan},state={"committed":{"ra":{"config":lan}},"pending":None},backend=net,verify=lambda c:None)
+        d=SimpleNamespace(saved=ident,lease={"address":"198.51.100.1/24","routers":["198.51.100.2"],"expires":time.monotonic()+120},proc=object(),clock=time.monotonic,backend=DynamicLinux(engine,cmd))
+        u=DynamicTransit(engine,atomic,d,LinuxWAN(cmd),n)
+        try:
+            u.change({"action":"uplink-enable","lan":"ra"})
+            assert u.active,u.message
+            d.backend.check(ident,d.lease["address"])
+            def route(*args):return json.loads(cmd("ip","-j","-4","route","get",*args))[0]["dev"]
+            assert route("203.0.113.8")=="mgdyn"
+            assert route("203.0.113.8","from","192.0.2.2","iif","ra")=="rb"
+            exchange(1,0,"203.0.113.8",8080,"198.51.100.1")
+            exchange(0,1,"192.0.2.2",8080,None)
+            # Simulated lease address change must remove old policy before mutation.
+            d.before_change()
+            assert not u.active and not u.routes.routes()
+            cmd("ip","addr","del","198.51.100.1/24","dev","rb")
+            cmd("ip","addr","add","198.51.100.10/24","dev","rb")
+            d.lease={**d.lease,"address":"198.51.100.10/24"}
+            u.tick()
+            assert u.active,u.message
+            exchange(1,0,"203.0.113.8",8080,"198.51.100.10")
+            d.before_change();d.lease=None;u.tick()
+            assert not u.active and not u.routes.routes()
+            assert route("203.0.113.8")=="mgdyn"
+            assert Path("/proc/sys/net/ipv4/ip_forward").read_text().strip()=="0"
+        finally:u.stop()
+    print("Dynamic outbound routing, masquerade, inbound denial and lease-change cleanup passed")
 finally:
     n.forward(False)
     for p in children:

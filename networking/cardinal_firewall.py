@@ -204,3 +204,22 @@ class Firewall:
         return any(r[k]["name"]==name for r in self.saved["rules"] for k in ("source","destination"))
     def status(self):
         return {**self.saved,"active":self.active,"message":self.message,"counters":self.counts}
+
+
+def compile_dynamic(c):
+    """Fixed outbound-only policy; no implicit inbound forwarding or local service changes."""
+    a,b=c["lan"]["name"],c["wan"]["name"]
+    if not NAME.fullmatch(a) or not NAME.fullmatch(b) or a==b:raise ValueError("Invalid dynamic interface pair")
+    net=str(ip.IPv4Interface(c["lan"]["address"]).network)
+    return "\n".join([
+      f"destroy table ip {TABLE}",f"table ip {TABLE} {{",
+      " set alive { type iface_index; flags timeout; timeout 12s; }",
+      " chain transit { type filter hook forward priority -10; policy drop;",
+      " ct state invalid,untracked counter drop",
+      " meta iif != @alive counter drop"," meta oif != @alive counter drop",
+      f' iifname "{a}" oifname "{b}" ip saddr {net} ct direction original ct state new,established,related counter accept',
+      f' iifname "{b}" oifname "{a}" ip daddr {net} ct direction reply ct state established,related counter accept',
+      " counter drop"," }",
+      " chain nat_post { type nat hook postrouting priority srcnat; policy accept;",
+      f' iifname "{a}" oifname "{b}" meta iif @alive meta oif @alive ip saddr {net} counter masquerade',
+      " }","}",""])
