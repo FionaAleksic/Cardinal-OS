@@ -665,6 +665,53 @@ def draft_panel(kinds,csrf):
         rows.append(f'<tr><td>{e(r["kind"])}</td><td>{e(r["name"])}</td><td>{e(r["value"])}</td><td>{e(fields)}</td><td>{edit}</td></tr>')
     return object_toolbar(kinds,csrf,model)+('<section class="panel"><h2>Imported configuration — DRAFT ONLY</h2><p>'+e(model["filename"])+'</p><p>No changes are applied to the device. Edits create a new archived revision; unsupported source lines remain intact.</p><p><a href="'+e(CONFIG_PAGE)+'">Configuration files</a> · <a href="/api/v1/config/draft">Structured JSON</a> · <a href="/config/download?id='+e(model["id"])+'">Export current draft (.conf)</a></p><table><thead><tr><th>Type</th><th>Name</th><th>Value</th><th>Properties</th><th>Edit</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="5">No matching declarations</td></tr>')+'</tbody></table><p>Dependency warnings: '+str(len(model["warnings"]))+' (not a complete vendor validation). See JSON for details.</p></section>')
 
+
+NETWORK_PAGE="/ui?section=Configuration&group=Network&page=Interface&tab=Ethernet"
+NETWORK_STATE=Path("/run/cardinal-interface/status.json")
+
+def network_request(req):
+    raw=json.dumps(req).encode()
+    if len(raw)>4096:raise ValueError("Request too large")
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
+        conn.settimeout(30)
+        conn.connect("/run/cardinal-interface/control.sock")
+        conn.sendall(struct.pack("!I",len(raw))+raw)
+        with conn.makefile("rb") as f:reply=json.loads(f.readline(4096))
+    if not reply.get("ok"):raise ValueError(reply.get("message","Network request rejected"))
+
+def network_state():
+    state=json.loads(NETWORK_STATE.read_text())
+    if not 0<=time.time()-state["updated"]<15:raise ValueError("Network worker status is stale")
+    return state
+
+def network_panel(csrf):
+    e=lambda v:html.escape(str(v),quote=True)
+    try:state=network_state()
+    except (OSError,ValueError,TypeError,KeyError):
+        return '<section class="panel"><h2>Runtime Interface Management</h2><p>Worker unavailable. Install the v0.1.16-dev ISO and verify management setup.</p></section>'
+    token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
+    def form(op,content,label):
+        return f'<form method="post" action="/network/{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
+    managed={x["name"]:x for x in state["committed"]}
+    pending=state["pending"]
+    rows=[];options=[]
+    for i,x in enumerate(state["inventory"],1):
+        n=x["name"];cfg=managed.get(n)
+        role="Management (protected)" if x["protected"] else cfg["role"] if cfg else "Unassigned"
+        if pending and pending["config"]["name"]==n:role=pending["config"]["role"]+" (trial)"
+        if not x["protected"] and x["physical"] and not x["up"] and not x["addresses"] and not cfg:
+            options.append(f'<option value="{e(n+"|"+x["mac"])}">{e(n+" / "+x["mac"])}</option>')
+        release=form("release",f'<input type="hidden" name="name" value="{e(n)}">',"Release") if cfg and not pending and not x["protected"] else ""
+        rows.append(f'<tr><td>P{i}</td><td>{e(n)}</td><td>{e(x["mac"])}</td><td>{e(role)}</td><td>{e("Up" if x["up"] else "Down")} / {e("Carrier" if x["carrier"] else "No carrier")}</td><td>{e(", ".join(x["addresses"]) or "-")}</td><td>{e(x["mtu"])}</td><td>{release}</td></tr>')
+    action=""
+    if pending:
+        cfg=pending["config"]
+        action='<p>Trial: '+e(cfg["name"]+" "+cfg["address"])+'; remaining '+e(pending["seconds"])+' seconds at last refresh.</p>'+form("commit","","Confirm until reboot")+form("rollback","","Rollback now")
+    elif options:
+        action=form("apply",'<label>NIC <select name="nic">'+''.join(options)+'</select></label><label>Role <select name="role"><option>LAN</option><option>WAN</option><option>DMZ</option><option>OPT</option></select></label><label>Static IPv4/prefix <input name="address" placeholder="192.0.2.1/24" maxlength="32" required></label><label>MTU <input name="mtu" type="number" min="1280" max="9000" value="1500" required></label>',"Apply trial (90 seconds)")
+    else:action='<p>No eligible unused Ethernet port detected. Add a second NIC in the lab and leave it down/unconfigured.</p>'
+    return '<section class="panel"><h2>Runtime Interface Management</h2><p>'+e(state["message"])+'</p><p><a href="'+e(NETWORK_PAGE)+'">Refresh runtime status</a></p><p>Runtime only; changes disappear at reboot. P numbers are display order, MAC is the identity. Roles are labels only. No gateway, DHCP, routing, firewall or forwarding is enabled. Management NIC cannot be changed here.</p><table><thead><tr><th>Port</th><th>NIC</th><th>MAC</th><th>Role</th><th>Link</th><th>Address</th><th>MTU</th><th>Action</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="8">Inventory unavailable</td></tr>')+'</tbody></table>'+action+'</section>'
+
 class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         return ipaddress.IPv4Address(self.client_address[0]) in self.server.network and self.headers.get("Host")==f"{self.server.server_address[0]}:{PORT}"
@@ -732,6 +779,8 @@ class Handler(BaseHTTPRequestHandler):
             data=data.replace("<!--CARDINAL_FIRMWARE-->",update_panel(args[0],session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_CONFIG-->" in data:
             data=data.replace("<!--CARDINAL_CONFIG-->",config_panel(session[1]),1)
+        if profile=="bastion-f200" and "<!--CARDINAL_NETWORK-->" in data:
+            data=data.replace("<!--CARDINAL_NETWORK-->",network_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_DRAFT-->" in data:
             # Resolve only known configuration routes; never trust a marker from input.
             s,g,p,t=_variant.route(self.path)
@@ -740,11 +789,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
         if self.path.startswith("/config/"): return self.do_config()
+        if self.path.startswith("/network/"): return self.do_network()
         if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
             return self.respond(400,"Invalid form")
         try:
@@ -873,6 +923,33 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,UnicodeError,TypeError,KeyError): return self.respond(400,"Invalid configuration or request")
         except OSError: return self.respond(503,"Configuration storage unavailable")
         return self.respond(303,location=CONFIG_PAGE)
+
+    def do_network(self):
+        _,session=self.server.sessions.get(self.headers.get("Cookie"))
+        if not session or profile_name()!="bastion-f200": return self.respond(403,"Forbidden")
+        if self.headers.get("Transfer-Encoding") or self.headers.get_content_type()!="application/x-www-form-urlencoded":
+            return self.respond(400,"Invalid form")
+        op=self.path.rsplit("/",1)[1]
+        try:
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<size<=4096:raise ValueError("Invalid request size")
+            raw=self.rfile.read(size)
+            if len(raw)!=size:raise ValueError("Incomplete request")
+            vals=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=5)
+            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"name"} if op=="release" else set())
+            if set(vals)!=expected or any(len(v)!=1 for v in vals.values()):raise ValueError("Invalid request fields")
+            f={k:v[0] for k,v in vals.items()}
+            if not hmac.compare_digest(f["csrf"].encode(),session[1].encode()):return self.respond(403,"Invalid session")
+            req={"action":op}
+            if op=="apply":
+                n,m=f["nic"].split("|")
+                req.update(name=n,mac=m,role=f["role"],address=f["address"],mtu=int(f["mtu"]))
+            elif op=="release":req["name"]=f["name"]
+            network_request(req)
+        except (ValueError,TypeError,KeyError,UnicodeError) as exc:
+            return self.respond(400,'<p>'+html.escape(str(exc))+'</p><a href="'+html.escape(NETWORK_PAGE,quote=True)+'">Return to Ethernet</a>')
+        except OSError:return self.respond(503,"Network worker unavailable")
+        return self.respond(303,location=NETWORK_PAGE)
 
     def log_message(self,fmt,*args): pass
 

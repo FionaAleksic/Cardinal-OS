@@ -104,3 +104,6 @@ Partial Zyxel parser and central draft model with editable IPv4 addresses and TC
 
 ## v0.1.15-dev
 Object CRUD for supported IPv4/service types, group and zone membership, dependency checks and blank object draft. Unsupported blocks remain read-only. Signed update from v0.1.14-dev; real device acceptance pending.
+
+## v0.1.16-dev
+First restricted live interface transactions. No forwarding, DHCP, gateway or persistent boot configuration. New ISO required; Hyper-V runtime tests pending.

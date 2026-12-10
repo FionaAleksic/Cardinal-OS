@@ -76,6 +76,11 @@ jobs:
       - name: Assemble and verify signed application update
         run: |
           version="$(cat VERSION)"
+          if [[ -f updates/iso-only ]]; then
+            [[ "$(cat updates/iso-only)" == "$version" ]]
+            echo "ISO-only runtime migration; no application CUP"
+            exit 0
+          fi
           python3 build/iso-builder/build_update.py package --out "build/output/CARDINAL-OS-BASTION-F200-v$version.cup"
       - name: Upload development ISO
         uses: actions/upload-artifact@v4
@@ -154,6 +159,8 @@ jobs:
           gh release create "$tag" --target "$BUILD_SHA" --draft --prerelease \
             --title "$product v$version - Development Preview" \
             --notes "Profile: $profile. Source commit: $BUILD_SHA. Development preview for isolated labs only; authenticated HTTPS and management-only SSH with user-chosen credentials for BASTION F 200. See .info/STATUS.md and .info/CHANGELOG.md at the release commit. ISO checksums and build verification reports attached; runtime testing is separate."
-          gh release upload "$tag" "$iso" "CARDINAL-OS-BASTION-F200-v$version.cup" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION PROFILE RELEASE_TAG ISO_NAME boot-preview.png installer-banner.png installer-report.txt management-report.txt
+          shopt -s nullglob
+          cups=( *.cup )
+          gh release upload "$tag" "$iso" "${cups[@]}" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION PROFILE RELEASE_TAG ISO_NAME boot-preview.png installer-banner.png installer-report.txt management-report.txt
           gh release edit "$tag" --draft=false --prerelease
           gh release view "$tag" --json url,isPrerelease,isDraft,assets

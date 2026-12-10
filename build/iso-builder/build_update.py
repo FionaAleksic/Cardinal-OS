@@ -25,6 +25,8 @@ def main():
     p.add_argument("--out",required=True)
     p.add_argument("--openssl",default="openssl")
     a=p.parse_args()
+    if (repo/"updates/iso-only").exists():
+        raise SystemExit("This release requires ISO installation; no compatible CUP")
     data=contents()
     base=(repo/"updates/base.txt").read_text().strip()
     raw=manifest(data,base)

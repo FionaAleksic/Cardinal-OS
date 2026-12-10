@@ -101,3 +101,7 @@
 ## BASTION F 200 v0.1.15-dev
 - Add/remove supported address and service objects, address/service group and zone membership management, conservative reference counts and dependency protection, synthetic empty object draft.
 - Draft-only revision editing and export; no activation.
+
+## BASTION F 200 v0.1.16-dev
+- Runtime Ethernet inventory, role labels, static IPv4 and MTU trials on spare NICs; timed rollback, confirmation and release.
+- Protected management NIC, dedicated root service; ISO-only migration, no CUP.

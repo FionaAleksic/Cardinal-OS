@@ -130,7 +130,7 @@ def content(s,g,p,t,version,host,ip,iface,uptime,data):
     if s=="Configuration" and ((p=="Interface" and t in ("VLAN","PPP","Trunk")) or (p=="Routing" and t=="Policy Route") or (p=="NAT" and t=="NAT") or (g=="Object" and t in ("Address","Address Group","Service","Service Group","Zone")) or (p=="Policy Control" and t=="Policy")):
         return "<!--CARDINAL_DRAFT-->"
     if s=="Configuration" and p=="Interface" and t in ("Ethernet","Port"):
-        return panel("Configuration",'<div class="toolbar"><button disabled>Add</button><button disabled>Edit</button><button disabled>Remove</button><button disabled>Activate</button><button disabled>Inactivate</button></div>'+port_table(data,iface)+'<p class="muted">Read-only inventory; no port or zone configuration applied.</p>')+'<!--CARDINAL_DRAFT-->'
+        return panel("Configuration",'<div class="toolbar"><button disabled>Add</button><button disabled>Edit</button><button disabled>Remove</button><button disabled>Activate</button><button disabled>Inactivate</button></div>'+port_table(data,iface)+'<p class="muted">Read-only inventory; no port or zone configuration applied.</p>')+'<!--CARDINAL_NETWORK--><!--CARDINAL_DRAFT-->'
     if s=="Configuration" and p=="Routing" and t=="Static Route":
         rows=[(r.get("dst","default"),r.get("gateway","—"),r.get("dev","—"),r.get("metric","—")) for r in data.get("routes") or []]
         return panel("Observed IPv4 routing table",table(("Destination","Next Hop","Interface","Metric"),rows,"Routing data unavailable" if data.get("routes") is None else "No routes")+'<p class="muted">Observed kernel routes, not saved static-route configuration.</p>')+'<!--CARDINAL_DRAFT-->'

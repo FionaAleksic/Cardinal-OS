@@ -163,6 +163,16 @@ class HTTPSIntegrationTest(unittest.TestCase):
                         self.assertEqual(req("POST","/config/object-add",f,session)[0],400)
                         self.assertEqual(req("POST","/config/object-remove",{"csrf":stored[1],"id":current,"kind":"address","name":"NEW"},session)[0],303)
                         self.assertFalse(any(r["name"]=="NEW" for r in web.draft_current(root)["records"]))
+                        with patch.object(web,"network_request") as net:
+                            f={"csrf":"bad","nic":"eth1|00:11:22:33:44:55","role":"LAN","address":"192.0.2.1/24","mtu":"1500"}
+                            self.assertEqual(req("POST","/network/apply",f,session)[0],403)
+                            f["csrf"]=stored[1]
+                            self.assertEqual(req("POST","/network/apply",f,session,"https://wrong.example")[0],403)
+                            self.assertEqual(req("POST","/network/apply",f)[0],403)
+                            net.assert_not_called()
+                            self.assertEqual(req("POST","/network/apply",f,session)[0],303)
+                            net.assert_called_once_with({"action":"apply","name":"eth1","mac":"00:11:22:33:44:55","role":"LAN","address":"192.0.2.1/24","mtu":1500})
+
 
 
                     code,h,b=req("GET","/",cookie=session)
