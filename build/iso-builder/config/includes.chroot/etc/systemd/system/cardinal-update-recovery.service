@@ -1,10 +1,10 @@
 [Unit]
-Description=Recover interrupted CARDINAL application update
-Before=cardinal-web.service cardinal-ssh.service
-ConditionPathExists=/var/lib/cardinal-update/pending
+Description=Recover interrupted CARDINAL CUP update
+Before=cardinal-web.service cardinal-ssh.service cardinal-interface.service
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 ExecStart=/usr/local/bin/cardinal-update recover-boot
 
 [Install]

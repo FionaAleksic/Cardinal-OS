@@ -54,9 +54,9 @@ def check():
         except (ValueError,subprocess.SubprocessError,zipfile.BadZipFile,KeyError,TypeError): continue
         if m["version"]!=v: continue
         u.atomic(CANDIDATE,raw,0o600)
-        u.status("available",target=v,version=current)
+        u.status("available",target=v,version=current,scope=m["scope"])
         return
-    u.status("up-to-date",version=current,message="No compatible signed application update found.")
+    u.status("up-to-date",version=current,message="No compatible signed CUP update found.")
 
 def exact(conn,n):
     b=bytearray()
@@ -70,6 +70,10 @@ def main():
     import grp
     import fcntl
     u.STORE.mkdir(mode=0o755,parents=True,exist_ok=True)
+    with (u.STORE/"lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        try:u.recover()
+        except Exception as exc:u.status("error",message="Recovery required: "+str(exc)[:240])
     SOCKET.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as server:
         server.bind(str(SOCKET))

@@ -113,3 +113,6 @@ Persistent static IPv4 and 802.1Q VLAN trials on confirmed non-management parent
 
 ## v0.1.18-dev
 Kea DHCPv4 pool and reservation management implemented for isolated LAN/DMZ. No forwarding or gateway option. ISO-only migration, practical DHCP testing pending.
+
+## v0.1.19-dev
+CUP v2 baseline implemented; v0.1.18 workflow #24 failed after ISO creation due to premature Kea mask verification. Corrected in this version. 128 local tests passed. Real Hyper-V update/rollback and DHCP tests pending. New ISO required for updater migration; future compatible signed system CUP packages can be built from this baseline.

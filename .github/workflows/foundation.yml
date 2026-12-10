@@ -78,12 +78,12 @@ jobs:
           grep -Eq '^dhcpcd-base[[:space:]]' cardinal-amd64.packages
           grep -Eq '^openssl[[:space:]]' cardinal-amd64.packages
           grep -Eq '^openssh-server[[:space:]]' cardinal-amd64.packages
-      - name: Assemble and verify signed application update
+      - name: Assemble and verify signed CUP update
         run: |
           version="$(cat VERSION)"
           if [[ -f updates/iso-only ]]; then
             [[ "$(cat updates/iso-only)" == "$version" ]]
-            echo "ISO-only runtime migration; no application CUP"
+            echo "ISO-only migration; no compatible CUP"
             exit 0
           fi
           python3 build/iso-builder/build_update.py package --out "build/output/CARDINAL-OS-BASTION-F200-v$version.cup"

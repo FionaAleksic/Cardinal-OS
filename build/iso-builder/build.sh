@@ -25,6 +25,11 @@ python3 "$repo/branding/render_installer.py" --prepare "$work/config"
 install -Dm755 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/bin/cardinal-network
 install -Dm755 "$repo/networking/cardinal_interface.py" config/includes.chroot/usr/local/bin/cardinal-interface
 install -Dm644 "$repo/networking/cardinal_dhcp.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_dhcp.py
+for component in cardinal_routing cardinal_firewall cardinal_nat cardinal_dns cardinal_bridge; do
+  if [[ -f "$repo/networking/$component.py" ]]; then
+    install -Dm644 "$repo/networking/$component.py" "config/includes.chroot/usr/local/lib/cardinal/$component.py"
+  fi
+done
 install -Dm644 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_network.py
 install -Dm755 "$repo/cli/cardinal_console.py" config/includes.chroot/usr/local/bin/cardinal-console
 install -Dm755 "$repo/management/cardinal_management.py" config/includes.chroot/usr/local/bin/cardinal-management
@@ -141,12 +146,12 @@ unsquashfs -cat "$squash" usr/local/bin/cardinal-update-worker | cmp - "$repo/ma
 unsquashfs -cat "$squash" usr/share/cardinal/update-public.pem | cmp - "$repo/updates/public.pem"
 unsquashfs -cat "$squash" usr/local/bin/cardinal-interface | cmp - "$repo/networking/cardinal_interface.py"
 unsquashfs -cat "$squash" usr/local/lib/cardinal/cardinal_dhcp.py | cmp - "$repo/networking/cardinal_dhcp.py"
-grep -F 'etc/systemd/system/kea-dhcp4-server.service -> /dev/null' "$work/verify/squash-files.txt"
 for rel in etc/systemd/system/cardinal-interface.service etc/systemd/system/cardinal-update.service etc/systemd/system/cardinal-update-recovery.service etc/cardinal/sshd_config etc/systemd/system/cardinal-ssh.service etc/systemd/system/cardinal-network-bootstrap.service etc/default/grub.d/91-cardinal-theme.cfg etc/systemd/system/cardinal-web.service etc/systemd/system/cardinal-banner.service etc/systemd/system/cardinal-banner.timer etc/profile.d/91-cardinal-status.sh; do
   unsquashfs -cat "$squash" "$rel" | cmp - "config/includes.chroot/$rel"
 done
 unsquashfs -cat "$squash" usr/share/grub/themes/cardinal/background.png | cmp - "$work/verify/grub.png"
 unsquashfs -ll "$squash" > "$work/verify/squash-files.txt"
+grep -F 'etc/systemd/system/kea-dhcp4-server.service -> /dev/null' "$work/verify/squash-files.txt"
 grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-network-bootstrap.service ->' "$work/verify/squash-files.txt"
 grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-interface.service ->' "$work/verify/squash-files.txt"
 grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-update.service ->' "$work/verify/squash-files.txt"

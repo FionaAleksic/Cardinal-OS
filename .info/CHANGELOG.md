@@ -113,3 +113,8 @@
 ## BASTION F 200 v0.1.18-dev
 - Explicit Kea DHCPv4 scopes, DNS options, lease duration, MAC reservations and DHCP table on confirmed LAN/DMZ Ethernet/VLAN interfaces.
 - Persistent settings, safe stop/retry, protected interface release. ISO-only; WAN DHCP, gateway and relay deferred.
+
+## BASTION F 200 v0.1.19-dev
+- CUP v2 signed system scope, restricted module and unit catalog, service maintenance gate, network health checks, multi-service rollback and boot recovery.
+- Fix v0.1.18 ISO verification ordering (Kea mask check after filesystem listing).
+- ISO-only baseline; no arbitrary migrations or Debian package/kernel changes.

@@ -351,6 +351,7 @@ def main():
                     if not 1<=n<=4096:raise ValueError("Invalid request size")
                     req=json.loads(read_exact(conn,n))
                     if not isinstance(req,dict):raise ValueError("Invalid request")
+                    if Path("/run/cardinal-update/network-maintenance").exists():raise ValueError("Firmware maintenance in progress")
                     op=req.get("action")
                     if isinstance(op,str) and op.startswith("dhcp-"):
                         dhcp.change(req)

@@ -122,17 +122,17 @@ def update_panel(version,csrf):
     token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
     def form(op,label):
         return f'<form method="post" action="/update/{op}">{token}<button type="submit">{label}</button></form>'
-    info=" · ".join(e(state[k]) for k in ("state","target","message") if k in state)
-    return (f'<section class="panel"><h2>Firmware Status</h2><p>Application version: v{e(version)}</p>'
+    info=" · ".join(e(state[k]) for k in ("state","scope","target","message") if k in state)
+    return (f'<section class="panel"><h2>Firmware Status</h2><p>Firmware application version: v{e(version)}</p>'
         f'<p>Status: {info}</p><p><a href="{e(UPDATE_PAGE)}">Refresh status</a></p>'
-        '<p>Signed application updates only. Boot partitions, kernel and system packages are not replaced. Live changes are temporary.</p></section>'
+        '<p>CUP v2 supports signed application and allowlisted network-system updates. Network updates temporarily restart DHCP and require healthy confirmed interfaces. Boot partitions, kernel and Debian packages are not replaced. Live changes are temporary.</p></section>'
         '<section class="panel"><h2>Online Firmware Upgrade</h2><p>Development channel · BASTION F 200 · GitHub Releases</p>'
         +form("check","Check for Updates")
         +(form("install","Install Verified Update") if state.get("state")=="available" else "")
         +'</section><section class="panel"><h2>Local Firmware Upgrade</h2>'
         f'<form method="post" action="/update/upload" enctype="multipart/form-data">{token}'
         '<input type="file" name="package" accept=".cup" required><button type="submit">Upload and Install</button></form></section>'
-        '<section class="panel"><h2>Previous Application Version</h2><p>Restore last backed-up application files; settings are retained.</p>'
+        '<section class="panel"><h2>Previous Firmware Version</h2><p>Restore last backed-up application and supported system files; settings are retained.</p>'
         +form("rollback","Rollback")+'</section>')
 
 

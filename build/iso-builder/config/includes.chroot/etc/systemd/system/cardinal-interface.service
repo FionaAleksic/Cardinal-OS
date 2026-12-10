@@ -1,6 +1,7 @@
 [Unit]
 Description=CARDINAL restricted Ethernet interface transactions
-After=network.target cardinal-network-bootstrap.service
+After=network.target cardinal-network-bootstrap.service cardinal-update-recovery.service
+Requires=cardinal-update-recovery.service
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/cardinal-interface
