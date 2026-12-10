@@ -113,7 +113,8 @@ def appliance(data,iface):
 
 def dashboard(version,host,ip,iface,uptime,data):
     metrics="".join(meter(n,data.get(k)) for n,k in (("CPU Usage","cpu"),("Memory Usage","memory"),("Flash / Root FS Usage","disk")))
-    metrics+="".join(panel(n,'<p class="muted">Not implemented</p>') for n in ("USB Storage Usage","Active Sessions","DHCP Table","Number of Login Users","Current Login User","VPN Status","SSL VPN Status"))
+    metrics+=panel("Active Sessions",'<p><a href="'+href("Monitor","Traffic Statistics","Session Monitor")+'">Open Session Monitor</a></p>')
+    metrics+="".join(panel(n,'<p class="muted">Not implemented</p>') for n in ("USB Storage Usage","DHCP Table","Number of Login Users","Current Login User","VPN Status","SSL VPN Status"))
     info=table(("Property","Value"),[("System Name",host),("Model","BASTION F 200"),("Firmware Version","v"+version),("Kernel",platform.release())])
     state=table(("Property","Value"),[("Web service","Online"),("System Uptime",uptime),("Current Date/Time",time.strftime("%Y-%m-%d %H:%M:%S %Z")),("Management",f"{ip}:8443 ({iface})")])
     body=panel("Virtual Device",appliance(data,iface))+'<div class="split">'+panel("Device Information",info)+panel("System Status",state)+'</div>'
@@ -127,6 +128,7 @@ def content(s,g,p,t,version,host,ip,iface,uptime,data):
     if s=="Maintenance" and t=="Firmware Management": return "<!--CARDINAL_FIRMWARE-->"
     if s=="Dashboard" and t=="General": return dashboard(version,host,ip,iface,uptime,data)
     if s=="Monitor" and p=="DHCP Table":return "<!--CARDINAL_DHCP_MONITOR-->"
+    if s=="Monitor" and p=="Session Monitor":return "<!--CARDINAL_SESSION_MONITOR-->"
     if s=="Monitor" and p in ("Port Statistics","Interface Status","Traffic Statistics"):
         return panel(p,port_table(data,iface,p!="Interface Status"))
     if s=="Configuration" and p=="NAT" and t=="NAT": return "<!--CARDINAL_NAT--><!--CARDINAL_DRAFT-->"

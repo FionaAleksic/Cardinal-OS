@@ -20,12 +20,15 @@ lb config --mode debian --distribution trixie --architecture amd64 \
   --iso-application "CARDINAL OS" --iso-volume "CARDINAL_OS_DEV" \
   --bootappend-live "boot=live components hostname=cardinal quiet" --image-name cardinal --checksums sha256 --apt-recommends false
 cp -a "$repo/build/iso-builder/config/." config/
+if [[ "$(tr -d '\r\n' < "$repo/PROFILE")" == bastion-f200 ]]; then
+  printf '%s\n' conntrack > config/package-lists/cardinal-bastion-session.list.chroot
+fi
 python3 "$repo/build/iso-builder/prepare_branding.py" "$repo" "$work/config"
 python3 "$repo/branding/render_installer.py" --prepare "$work/config"
 install -Dm755 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/bin/cardinal-network
 install -Dm755 "$repo/networking/cardinal_interface.py" config/includes.chroot/usr/local/bin/cardinal-interface
 install -Dm644 "$repo/networking/cardinal_dhcp.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_dhcp.py
-for component in cardinal_routing cardinal_firewall cardinal_nat cardinal_dns cardinal_bridge; do
+for component in cardinal_routing cardinal_firewall cardinal_nat cardinal_dns cardinal_bridge cardinal_sessions; do
   if [[ -f "$repo/networking/$component.py" ]]; then
     install -Dm644 "$repo/networking/$component.py" "config/includes.chroot/usr/local/lib/cardinal/$component.py"
   fi
@@ -68,6 +71,9 @@ install -m644 "${images[0]}" "$out/$name"
 (cd "$out" && sha256sum "$name" > SHA256SUMS)
 xorriso -indev "$out/$name" -report_el_torito plain > "$out/boot-report.txt" 2>&1
 for manifest in *.packages; do cp "$manifest" "$out/"; done
+if [[ "$(tr -d '\r\n' < "$repo/PROFILE")" == bastion-f200 ]]; then
+  grep -Eq '^conntrack[[:space:]]' ./*.packages
+fi
 mkdir -p "$work/verify"
 for path in boot/grub isolinux; do
   xorriso -osirrox on -indev "$out/$name" -extract "/$path/splash.png" "$work/verify/$(basename "$path").png"
@@ -146,7 +152,7 @@ unsquashfs -cat "$squash" usr/local/bin/cardinal-update-worker | cmp - "$repo/ma
 unsquashfs -cat "$squash" usr/share/cardinal/update-public.pem | cmp - "$repo/updates/public.pem"
 unsquashfs -cat "$squash" usr/local/bin/cardinal-interface | cmp - "$repo/networking/cardinal_interface.py"
 unsquashfs -cat "$squash" usr/local/lib/cardinal/cardinal_dhcp.py | cmp - "$repo/networking/cardinal_dhcp.py"
-for component in cardinal_routing cardinal_firewall cardinal_nat cardinal_dns cardinal_bridge; do
+for component in cardinal_routing cardinal_firewall cardinal_nat cardinal_dns cardinal_bridge cardinal_sessions; do
   if [[ -f "$repo/networking/$component.py" ]]; then
     unsquashfs -cat "$squash" "usr/local/lib/cardinal/$component.py" | cmp - "$repo/networking/$component.py"
   fi
@@ -156,6 +162,9 @@ for rel in etc/systemd/system/cardinal-interface.service etc/systemd/system/card
 done
 unsquashfs -cat "$squash" usr/share/grub/themes/cardinal/background.png | cmp - "$work/verify/grub.png"
 unsquashfs -ll "$squash" > "$work/verify/squash-files.txt"
+if [[ "$(tr -d '\r\n' < "$repo/PROFILE")" == bastion-f200 ]]; then
+  grep -E 'squashfs-root/usr/sbin/conntrack$' "$work/verify/squash-files.txt"
+fi
 grep -F 'etc/systemd/system/kea-dhcp4-server.service -> /dev/null' "$work/verify/squash-files.txt"
 grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-network-bootstrap.service ->' "$work/verify/squash-files.txt"
 grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-interface.service ->' "$work/verify/squash-files.txt"

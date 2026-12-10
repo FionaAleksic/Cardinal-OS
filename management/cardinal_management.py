@@ -684,6 +684,54 @@ def network_state():
     if not 0<=time.time()-state["updated"]<15:raise ValueError("Network worker status is stale")
     return state
 
+SESSION_PAGE="/ui?section=Monitor&group=Traffic+Statistics&page=Session+Monitor"
+SESSION_API="/api/v1/firewall/sessions"
+
+def session_snapshot():
+    try:
+        if __package__:
+            from networking.cardinal_sessions import ACTION, MAX_REPLY, validate_snapshot
+        else:
+            from cardinal_sessions import ACTION, MAX_REPLY, validate_snapshot
+        raw=json.dumps({"action":ACTION}).encode()
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
+            conn.settimeout(2)
+            conn.connect("/run/cardinal-interface/control.sock")
+            conn.sendall(struct.pack("!I",len(raw))+raw)
+            with conn.makefile("rb") as f:line=f.readline(MAX_REPLY+1)
+        if len(line)>MAX_REPLY or not line.endswith(b"\n"):raise ValueError("Invalid snapshot length")
+        reply=json.loads(line)
+        if type(reply) is not dict or set(reply)!={"ok","snapshot"} or reply["ok"] is not True:
+            raise ValueError("Snapshot unavailable")
+        return validate_snapshot(reply["snapshot"])
+    except (ImportError,OSError,ValueError,TypeError):
+        return {"schema":1,"state":"unavailable","scope":"confirmed-lan-dmz",
+                "rows":[],"truncated":False,"sampled_at":None}
+
+def session_panel(snapshot):
+    escape=lambda v:html.escape(str(v),quote=True)
+    description=('<section class="panel"><h2>Session Monitor</h2>'
+                 '<p>Read-only IPv4 TCP/UDP connection tracking for confirmed LAN and DMZ segments. '
+                 'Outside endpoints are hidden; this snapshot has no policy verdict and does not prove forwarding.</p>')
+    if snapshot["state"]!="ok":
+        message=("No active forwarding path with a confirmed LAN or DMZ segment."
+                 if snapshot["state"]=="disabled" else "Session snapshot is currently unavailable.")
+        return description+'<p class="muted">'+message+'</p></section>'
+    def endpoint(end):
+        return escape(f'{end["address"]}:{end["port"]}') if end else 'Hidden'
+    def direction(pair):
+        return endpoint(pair["source"])+' &rarr; '+endpoint(pair["destination"])
+    items=''.join('<tr><td>'+escape(row["protocol"].upper())+'</td><td>'+escape(row["state"])
+                  +'</td><td>'+direction(row["original"])+'</td><td>'+direction(row["reply"])
+                  +'</td><td>'+escape(row["timeout_seconds"])+'</td></tr>' for row in snapshot["rows"])
+    stamp=time.strftime("%Y-%m-%d %H:%M:%S UTC",time.gmtime(snapshot["sampled_at"]))
+    summary=escape(f'{len(snapshot["rows"])} shown · snapshot at {stamp}.')+' '
+    if snapshot["truncated"]:summary+='Limit reached; this is a partial snapshot. '
+    if not items:summary+='No matching tracked connections in the observed data. '
+    return (description+'<p>'+summary+'<a href="'+escape(SESSION_API)+'">Snapshot JSON</a></p>'
+            '<table><thead><tr><th>Protocol</th><th>Tracked state</th><th>Original</th>'
+            '<th>Reply</th><th>Expires in (s)</th></tr></thead><tbody>'+items+'</tbody></table></section>')
+
 def network_panel(csrf):
     e=lambda v:html.escape(str(v),quote=True)
     try:state=network_state()
@@ -1120,6 +1168,10 @@ class Handler(BaseHTTPRequestHandler):
             try: model=draft_current(config_store())
             except (OSError,ValueError,TypeError,KeyError): return self.respond(503,"Draft unavailable")
             return self.respond(200,json.dumps(model or {"schema":1,"state":"no-draft"}),kind="application/json")
+        if profile=="bastion-f200" and self.path==SESSION_API:
+            snapshot=session_snapshot()
+            code=503 if snapshot["state"]=="unavailable" else 200
+            return self.respond(code,json.dumps(snapshot),kind="application/json")
         if self.path=="/api/v1/status":
             return self.respond(200,json.dumps({"schema":1,"version":args[0],"profile":profile,"hostname":args[1],"management_ip":args[2],"interface":args[3],"uptime_seconds":uptime,"read_only":True}),kind="application/json")
         if profile=="bastion-f200":
@@ -1137,6 +1189,8 @@ class Handler(BaseHTTPRequestHandler):
             data=data.replace("<!--CARDINAL_CONFIG-->",config_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_DHCP-->" in data:
             data=data.replace("<!--CARDINAL_DHCP-->",dhcp_panel(session[1]),1)
+        if profile=="bastion-f200" and "<!--CARDINAL_SESSION_MONITOR-->" in data:
+            data=data.replace("<!--CARDINAL_SESSION_MONITOR-->",session_panel(session_snapshot()),1)
         if profile=="bastion-f200" and "<!--CARDINAL_DHCP_MONITOR-->" in data:
             data=data.replace("<!--CARDINAL_DHCP_MONITOR-->",dhcp_panel(session[1],True),1)
         if profile=="bastion-f200" and "<!--CARDINAL_NAT-->" in data:

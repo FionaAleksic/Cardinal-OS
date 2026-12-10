@@ -307,6 +307,8 @@ class Engine:
         p=self.state["pending"]
         atomic(self.root/"status.json",{"inventory":inventory,"pending":None if not p else {"config":p["config"],"seconds":max(0,int(p["deadline"]-self.clock()))},"committed":[p["config"] for p in self.state["committed"].values()],"saved":list(self.desired.values()),"persistent":bool(self.persistent),"message":self.message,"updated":time.time()},0o644)
 
+        return inventory
+
 def read_exact(conn,n):
     out=bytearray()
     while len(out)<n:
@@ -381,6 +383,11 @@ def main():
             dhcp.runner.stop()
 
 def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,zones,grp,stopping):
+    try:
+        from cardinal_sessions import SessionMonitor
+        session_monitor=SessionMonitor()
+    except ImportError:
+        session_monitor=None  # Images without the optional module keep normal networking.
     path=ROOT/"control.sock";path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as server:
         server.bind(str(path));os.chown(path,0,grp.getgrnam("cardinal-web").gr_gid);path.chmod(0o660)
@@ -396,7 +403,7 @@ def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,zo
             dns.tick()
             dhcp.tick()
             routing.tick()
-            engine.publish()
+            inventory=engine.publish()
             atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
             atomic(ROOT/"routing-status.json",{"updated":time.time(),**routing.status()},0o644)
             atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status(),"dynamic_uplink_active":uplink.active,"zones":zones.status()},0o644)
@@ -411,8 +418,16 @@ def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,zo
                     if not 1<=n<=4096:raise ValueError("Invalid request size")
                     req=json.loads(read_exact(conn,n))
                     if not isinstance(req,dict):raise ValueError("Invalid request")
-                    if Path("/run/cardinal-update/network-maintenance").exists():raise ValueError("Firmware maintenance in progress")
+                    maintenance=Path("/run/cardinal-update/network-maintenance").exists()
                     op=req.get("action")
+                    if op=="sessions-list":
+                        result=(session_monitor.reply(req,firewall.active or uplink.active,
+                                                      firewall.interfaces(),inventory,maintenance)
+                                if session_monitor else {"ok":False})
+                        try:conn.sendall(json.dumps(result,separators=(",",":")).encode()+b"\n")
+                        except OSError:pass
+                        continue
+                    if maintenance:raise ValueError("Firmware maintenance in progress")
                     if diagnostics.proc is not None and op!="fw-disable":raise ValueError("Finish the WAN diagnostic before changing network services")
                     if isinstance(op,str) and op.startswith("object-"):
                         if firewall.saved["enabled"] or firewall.active or uplink.saved or uplink.record or engine.state["pending"]:raise ValueError("Disable forwarding and finish interface trials before object changes")
