@@ -48,13 +48,15 @@ def reservation(pool,mac,addr):
     if any(v==str(a) and k!=mac for k,v in pool["reservations"].items()):raise ValueError("Duplicate reserved IP")
     return str(a)
 
-def render(pools,leasefile):
+def render(pools,leasefile,routers=None):
+    routers=routers or {}
     subnets=[]
     for name,p in sorted(pools.items()):
         cfg=p["identity"];net=ip.IPv4Interface(cfg["address"])
         # Stable subnet ID across pool edits and reboots (one pool per IPv4 network).
         sid=int(net.network.network_address)
         opts=[{"name":"domain-name-servers","data":", ".join(p["dns"])}] if p["dns"] else []
+        if routers.get(name)==cfg:opts.append({"name":"routers","data":str(net.ip)})
         subnets.append({"id":sid,"subnet":str(net.network),"interface":name,"valid-lifetime":p["lease"],
             "pools":[{"pool":p["start"]+" - "+p["end"]}],"option-data":opts,
             "reservations":[{"hw-address":m,"ip-address":a} for m,a in sorted(p["reservations"].items())]})
@@ -116,6 +118,9 @@ class DHCP:
     def __init__(self,engine,atomic,runner=None):
         self.engine=engine;self.atomic=atomic
         self.path=engine.persistent/"dhcp.json"
+        self.router_path=engine.persistent/"dhcp-router.json"
+        self.routers=json.loads(self.router_path.read_text()) if self.router_path.exists() else {}
+        if not isinstance(self.routers,dict):raise ValueError("Invalid DHCP router settings")
         self.runner=runner or Kea(engine.root,engine.persistent)
         self.pools=json.loads(self.path.read_text()) if self.path.exists() else {}
         self.message="DHCP disabled"
@@ -150,7 +155,7 @@ class DHCP:
         self.lease_cache=[];self.lease_checked=0
         if not pools:return
         self.check(pools)
-        config=render(pools,self.runner.leasefile)
+        config=render(pools,self.runner.leasefile,self.routers)
         self.runner.validate(config)
         self.runner.start(config)
         self.active=pools.copy()
@@ -179,6 +184,25 @@ class DHCP:
             self.boot();return
         name=req.get("name")
         if not isinstance(name,str) or not NAME.fullmatch(name):raise ValueError("Invalid interface")
+        if op=="dhcp-router":
+            if set(req)!={"action","name","enabled"} or type(req["enabled"])!=bool or name not in self.pools:raise ValueError("Invalid router option request")
+            old=self.routers
+            new={k:v for k,v in old.items() if k!=name}
+            if req["enabled"]:
+                cfg=self.interface(name)
+                if cfg!=self.pools[name]["identity"]:raise ValueError("Pool identity changed")
+                new[name]=cfg.copy()
+            self.routers=new
+            try:
+                self.restart(self.pools)
+                self.atomic(self.router_path,new)
+            except Exception:
+                self.routers=old
+                try:self.restart(self.pools)
+                except Exception:self.runner.stop();self.active={}
+                raise
+            self.message="DHCP router option saved; client leases must renew"
+            return
         # Copy to keep the previous state intact if activation fails.
         new=json.loads(json.dumps(self.pools))
         if op=="dhcp-save":
@@ -202,8 +226,12 @@ class DHCP:
                 del p["reservations"][mac]
         else:raise ValueError("Unknown DHCP action")
         self.check(new)
-        if new:self.runner.validate(render(new,self.runner.leasefile))
+        if new:self.runner.validate(render(new,self.runner.leasefile,self.routers))
         old=self.pools
+        if op=="dhcp-remove" and name in self.routers:
+            next_routers={k:v for k,v in self.routers.items() if k!=name}
+            self.atomic(self.router_path,next_routers)
+            self.routers=next_routers
         try:
             self.restart(new)
             self.atomic(self.path,new)
@@ -220,4 +248,4 @@ class DHCP:
             self.lease_checked=time.monotonic()
             try:self.lease_cache=leases(self.runner.leasefile,self.active)
             except (OSError,ValueError,csv.Error):self.lease_cache=[]
-        return {"pools":list(self.pools.values()),"active":sorted(self.active),"running":self.runner.running(),"message":self.message,"leases":self.lease_cache}
+        return {"routers":[name for name,p in self.pools.items() if self.routers.get(name)==p["identity"]],"pools":list(self.pools.values()),"active":sorted(self.active),"running":self.runner.running(),"message":self.message,"leases":self.lease_cache}

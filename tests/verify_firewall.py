@@ -57,6 +57,34 @@ try:
     # Check all supported protocol/action syntax too.
     n.install([{**rule,"protocol":"tcp","port":"80-81","verdict":"reject"},{**rule,"id":"bbbbbbbbbbbb","protocol":"udp","port":"53"}])
     print("Isolated nftables packet tests passed")
+    from networking.cardinal_nat import normalize as nat_normalize,compile_nat
+    ifs={"ra":{"name":"ra","role":"LAN","address":"192.0.2.1/24"},"rb":{"name":"rb","role":"WAN","address":"198.51.100.1/24"}}
+    src={"action":"nat-add","mode":"masquerade","lan":"ra","wan":"rb","network":"192.0.2.0/24"}
+    dst={"action":"nat-add","mode":"dnat","lan":"ra","wan":"rb","network":"198.51.100.0/24","protocol":"tcp","external":8443,"target":"192.0.2.2","internal":8080}
+    out={**nat_normalize(src,ifs),"id":"111111111111"}
+    inbound={**nat_normalize(dst,ifs),"id":"222222222222"}
+    allow_out={**rule,"protocol":"tcp","port":"8080","log":False}
+    allow_in={**allow_out,"id":"333333333333","source":{"name":"rb"},"destination":{"name":"ra"},"src":"198.51.100.0/24","dst":"192.0.2.0/24"}
+    def exchange(server,client,target,port,expected,listen=8080):
+        script="import socket; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(('0.0.0.0',"+str(listen)+")); s.listen(); s.settimeout(4); print('ready',flush=True); c,a=s.accept(); c.sendall(a[0].encode()); c.close(); s.close()"
+        proc=sp.Popen(["nsenter","-t",str(children[server].pid),"-n","python3","-c",script],stdout=sp.PIPE,text=True)
+        try:
+            assert proc.stdout.readline().strip()=="ready"
+            script="import socket; s=socket.create_connection(("+repr(target)+","+str(port)+"),timeout=2); print(s.recv(64).decode()); s.close()"
+            res=sp.run(["nsenter","-t",str(children[client].pid),"-n","python3","-c",script],capture_output=True,text=True,timeout=4)
+            if expected is None:assert res.returncode!=0,"Unexpected forwarded connection"
+            else:assert res.returncode==0 and res.stdout.strip()==expected,(res.stdout,res.stderr)
+        finally:
+            proc.terminate();proc.wait(timeout=5)
+    n.install([allow_out,allow_in],compile_nat([out,inbound]));n.refresh(indices)
+    exchange(1,0,"198.51.100.2",8080,"198.51.100.1")
+    exchange(0,1,"198.51.100.1",8443,"198.51.100.2")
+    n.install([allow_out],compile_nat([out,{**inbound,"external":8444}]));n.refresh(indices)
+    exchange(0,1,"198.51.100.1",8444,None)
+    assert n.counters("cnat_")["222222222222"]["packets"]>=1
+    n.install([allow_out],compile_nat([{**out,"mode":"snat"}]));n.refresh(indices)
+    exchange(1,0,"198.51.100.2",8080,"198.51.100.1")
+    print("Isolated nftables NAT packet tests passed")
 finally:
     n.forward(False)
     for p in children:

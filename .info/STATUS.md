@@ -122,3 +122,6 @@ Restricted static host routes implemented, 138 local tests passed. v0.1.19 workf
 
 ## v0.1.21-dev
 IPv4 transit firewall implemented; 146 local tests passed. v0.1.20 workflow #27 succeeded. Signed CUP v2 from v0.1.20-dev. Actual nftables CI and Hyper-V update/packet tests pending. No INPUT/OUTPUT firewall, IPv6, NAT or automatic Zyxel rule import.
+
+## v0.1.22-dev
+NAT and DHCP gateway advertisement implemented; 153 local tests passed. v0.1.21 workflow #28 succeeded. Signed system CUP from 0.1.21-dev. Real NAT CI and Hyper-V tests pending; general Internet connectivity not established.

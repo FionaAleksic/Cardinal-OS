@@ -38,6 +38,19 @@ class DHCPTest(unittest.TestCase):
         self.assertTrue(self.d.path.exists())
         self.d.change({"action":"dhcp-remove","name":"eth1"})
         self.assertFalse(self.runner.running())
+    def test_optional_gateway_and_old_pool_compatibility(self):
+        import json
+        self.d.change(POOL)
+        before=self.d.path.read_bytes()
+        self.d.change({"action":"dhcp-router","name":"eth1","enabled":True})
+        self.assertEqual(self.d.path.read_bytes(),before)
+        self.assertIn({"name":"routers","data":"192.0.2.1"},self.runner.live["Dhcp4"]["subnet4"][0]["option-data"])
+        new=d.DHCP(self.engine,n.atomic,self.runner);new.boot()
+        self.assertIn("eth1",new.status()["routers"])
+        new.change({"action":"dhcp-router","name":"eth1","enabled":False})
+        self.assertNotIn("eth1",new.status()["routers"])
+        self.assertEqual(new.path.read_bytes(),before)
+        with self.assertRaises(ValueError):new.change({"action":"dhcp-router","name":"eth0","enabled":True})
     def test_invalid_pool(self):
         for changes in ({"start":"192.0.2.1"},{"end":"192.0.3.2"},{"lease":0},{"dns":["not an address"]},{"name":"eth0"},{"start":"192.0.2.150","end":"192.0.2.100"}):
             with self.assertRaises(ValueError):self.d.change({**POOL,**changes})

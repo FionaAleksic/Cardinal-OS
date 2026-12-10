@@ -36,7 +36,7 @@ def normalize(req,interfaces):
     if req["verdict"] not in ("allow","deny","reject") or type(req["log"])!=bool:raise ValueError("Invalid action")
     return {"source":interfaces[a].copy(),"destination":interfaces[b].copy(),"src":nets[0],"dst":nets[1],"protocol":proto,"port":port,"verdict":req["verdict"],"log":req["log"]}
 
-def compile_rules(rules):
+def compile_rules(rules,nat_lines=()):
     lines=[f"destroy table ip {TABLE}",f"table ip {TABLE} {{",
            " set alive { type iface_index; flags timeout; timeout 12s; }",
            " chain transit { type filter hook forward priority -10; policy drop;",
@@ -63,14 +63,14 @@ def compile_rules(rules):
             lines.append(expr.removesuffix(" counter")+f' limit rate 5/second burst 10 packets log prefix "CARDINAL {r["id"]} "')
         verdict={"allow":"accept","deny":"drop","reject":"reject with icmp type admin-prohibited"}[r["verdict"]]
         lines.append(expr+f' {verdict} comment "cfw_{r["id"]}"')
-    lines+=[" counter drop"," }","}"]
+    lines+=[" counter drop"," }",*nat_lines,"}"]
     return "\n".join(lines)+"\n"
 
 class Nft:
     def script(self,text,check=False):
         subprocess.run(["nft",*(["-c"] if check else []),"-f","-"],input=text,text=True,check=True,timeout=8,capture_output=True)
-    def install(self,rules):
-        text=compile_rules(rules);self.script(text,True);self.script(text)
+    def install(self,rules,nat_lines=()):
+        text=compile_rules(rules,nat_lines);self.script(text,True);self.script(text)
     def refresh(self,indices):
         if any(type(i)!=int or not 1<=i<=2147483647 for i in indices):raise ValueError("Invalid interface index")
         text=f"flush set ip {TABLE} alive\n"
@@ -79,19 +79,20 @@ class Nft:
     def forward(self,on):
         value="1" if on else "0"
         if FORWARD.read_text().strip()!=value:FORWARD.write_text(value+"\n")
-    def counters(self):
+    def counters(self,prefix="cfw_"):
         r=subprocess.run(["nft","-j","list","table","ip",TABLE],capture_output=True,text=True,check=True,timeout=4)
         counts={}
         for obj in json.loads(r.stdout)["nftables"]:
             rule=obj.get("rule",{});comment=rule.get("comment","")
-            if comment.startswith("cfw_") and ID.fullmatch(comment[4:]):
+            if comment.startswith(prefix) and ID.fullmatch(comment[len(prefix):]):
                 for e in rule.get("expr",[]):
-                    if "counter" in e:counts[comment[4:]]=e["counter"]
+                    if "counter" in e:counts[comment[len(prefix):]]=e["counter"]
         return counts
 
 class Firewall:
-    def __init__(self,engine,atomic,backend=None):
+    def __init__(self,engine,atomic,backend=None,nat=None):
         self.engine=engine;self.atomic=atomic;self.backend=backend or Nft()
+        self.nat=nat;self.nat_counts={}
         self.path=engine.persistent/"firewall.json"
         self.saved=json.loads(self.path.read_text()) if self.path.exists() else {"enabled":False,"rules":[]}
         self.active=False;self.last=0;self.message="Forwarding disabled";self.counts={}
@@ -131,8 +132,15 @@ class Firewall:
         # closes the dataplane if the worker dies while forwarding is enabled.
         self.stop()
         indices=self.validate(state)
-        self.backend.install(state["rules"])
-        self.counts={}
+        if self.nat:
+            if __package__:
+                from .cardinal_nat import compile_nat
+            else:
+                from cardinal_nat import compile_nat
+            nat_rules=self.nat.validate(state) if state["enabled"] else []
+            self.backend.install(state["rules"],compile_nat(nat_rules))
+        else:self.backend.install(state["rules"])
+        self.counts={};self.nat_counts={}
         if state["enabled"]:
             self.backend.refresh(indices)
             self.backend.forward(True)
@@ -148,8 +156,11 @@ class Firewall:
         if time.monotonic()-self.last<2:return
         self.last=time.monotonic()
         try:
-            if self.active:self.backend.refresh(self.validate(self.saved))
+            if self.active:
+                if self.nat:self.nat.validate(self.saved)
+                self.backend.refresh(self.validate(self.saved))
             self.counts=self.backend.counters()
+            if self.nat:self.nat_counts=self.backend.counters("cnat_")
         except Exception as exc:
             self.stop();self.message="Firewall stopped: "+str(exc)[:160]
     def change(self,req):
@@ -176,6 +187,7 @@ class Firewall:
             self.stop();self.atomic(self.path,new);self.saved=new
             self.message="Forwarding disabled";return
         self.validate(new)
+        if self.nat and new["enabled"]:self.nat.validate(new)
         old=self.saved
         try:
             self.apply(new);self.atomic(self.path,new)

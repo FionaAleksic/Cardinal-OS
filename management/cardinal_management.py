@@ -749,11 +749,13 @@ def dhcp_panel(csrf,monitor=False):
         return f'<label>{e(label)} <input name="{name}" value="{e(value)}" {extra}></label>'
     def fields(p):
         return field("start","Pool start",p.get("start",""),"required")+field("end","Pool end",p.get("end",""),"required")+field("lease","Lease seconds",p.get("lease",3600),'type="number" min="60" max="604800" required')+field("dns","DNS (comma separated)",", ".join(p.get("dns",[])))
-    out='<section class="panel"><h2>DHCP Server (IPv4)</h2><p>'+e(s["message"])+'</p><p>Kea process: '+("running" if s["running"] else "stopped")+'</p><p>Enable only on isolated lab networks without another DHCP server. No router option is advertised; forwarding remains disabled. Pool changes restart Kea. Remove a pool before releasing its interface.</p><p><a href="'+e(DHCP_MONITOR)+'">DHCP Lease Monitor</a></p>'
+    out='<section class="panel"><h2>DHCP Server (IPv4)</h2><p>'+e(s["message"])+'</p><p>Kea process: '+("running" if s["running"] else "stopped")+'</p><p>Enable only on isolated lab networks without another DHCP server. Gateway advertisement is optional and does not enable forwarding. Configure routing and security policy before use. Pool changes restart Kea. Remove a pool before releasing its interface.</p><p><a href="'+e(DHCP_MONITOR)+'">DHCP Lease Monitor</a></p>'
     saved={p["name"] for p in s["pools"]}
     for p in s["pools"]:
         name=p["name"]
         out+='<h3>'+e(name)+" / "+e(p["identity"]["address"])+'</h3><p>'+("Configured process active" if name in s["active"] else "Saved / inactive")+'</p>'+form("save",hidden("name",name)+fields(p),"Save pool")+form("remove",hidden("name",name),"Remove pool")
+        gateway=name in s.get("routers",[])
+        out+='<p>Advertise this interface as default gateway: '+("Yes" if gateway else "No")+'</p>'+form("router",hidden("name",name)+hidden("enabled","no" if gateway else "yes"),"Disable gateway option" if gateway else "Advertise gateway")
         out+='<h4>MAC Reservations (outside dynamic pool)</h4>'
         for mac,a in sorted(p["reservations"].items()):
             out+='<div>'+e(mac)+" → "+e(a)+form("unreserve",hidden("name",name)+hidden("mac",mac),"Remove reservation")+'</div>'
@@ -835,6 +837,35 @@ def firewall_panel(csrf):
     else:out+='<p>Confirm two separate data interfaces before creating a rule.</p>'
     return out+'</section>'
 
+
+NAT_PAGE="/ui?section=Configuration&group=Network&page=NAT&tab=NAT"
+NAT_STATE=Path("/run/cardinal-interface/nat-status.json")
+def nat_panel(csrf):
+    e=lambda v:html.escape(str(v),quote=True)
+    try:
+        s=json.loads(NAT_STATE.read_text())
+        if not 0<=time.time()-s["updated"]<20:raise ValueError("Stale status")
+        n=network_state()
+    except (OSError,ValueError,TypeError,KeyError):
+        return '<section class="panel"><h2>IPv4 NAT</h2><p>NAT worker unavailable.</p></section>'
+    token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
+    def form(op,content,label):
+        return f'<form method="post" action="/network/nat-{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
+    rows=[]
+    for r in s["rules"]:
+        mode=r["mode"];c=s["counters"].get(r["id"],{})
+        mapping=f'{r["protocol"]} {r["external"]} → {r["target"]}:{r["internal"]}' if mode=="dnat" else r["wan"]["address"].split("/")[0] if mode=="snat" else "WAN address (dynamic)"
+        vals=[mode,r["lan"]["name"],r["wan"]["name"],r["network"],mapping,c.get("packets","-")]
+        rows.append("<tr>"+''.join("<td>"+e(v)+"</td>" for v in vals)+"<td>"+form("remove",f'<input type="hidden" name="id" value="{e(r["id"])}">',"Remove")+"</td></tr>")
+    out='<section class="panel"><h2>Runtime IPv4 NAT</h2><p>State: '+("Active with firewall" if s["active"] else "Saved / inactive")+'</p><p>Disable forwarding before editing NAT. Each rule requires an explicit matching firewall allow; rule order can still deny traffic. NAT does not change routing or open local management services. Translation counters count initial tracked packets, not every packet.</p><p><a href="'+e(FIREWALL_PAGE)+'">Security Policy</a> · <a href="'+e(NAT_PAGE)+'">Refresh</a></p><table><thead><tr><th>Mode</th><th>LAN/DMZ</th><th>WAN</th><th>Source CIDR</th><th>Translation</th><th>Packets</th><th>Action</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="7">No NAT rules</td></tr>')+'</tbody></table>'
+    lan="".join(f'<option value="{e(c["name"])}">{e(c["name"]+" / "+c["address"])}</option>' for c in n["committed"] if c["role"] in ("LAN","DMZ"))
+    wan="".join(f'<option value="{e(c["name"])}">{e(c["name"]+" / "+c["address"])}</option>' for c in n["committed"] if c["role"]=="WAN")
+    if lan and wan and not n["pending"] and not s.get("enabled",False):
+        common='<label>LAN/DMZ <select name="lan">'+lan+'</select></label><label>WAN <select name="wan">'+wan+'</select></label>'
+        out+='<h3>Source NAT</h3>'+form("add",common+'<label>Mode <select name="mode"><option>masquerade</option><option>snat</option></select></label><label>Internal source CIDR <input name="network" placeholder="192.0.2.0/24" required></label>',"Save source NAT")
+        out+='<h3>Virtual Server / Port Forwarding</h3>'+form("add",common+'<input type="hidden" name="mode" value="dnat"><label>Allowed external source CIDR <input name="network" placeholder="198.51.100.0/24" required></label><label>Protocol <select name="protocol"><option>tcp</option><option>udp</option></select></label><label>External port <input name="external" type="number" min="1" max="65535" required></label><label>Internal host <input name="target" placeholder="192.0.2.20" required></label><label>Internal port <input name="internal" type="number" min="1" max="65535" required></label>',"Save virtual server")
+    return out+'</section>'
+
 class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         return ipaddress.IPv4Address(self.client_address[0]) in self.server.network and self.headers.get("Host")==f"{self.server.server_address[0]}:{PORT}"
@@ -906,6 +937,8 @@ class Handler(BaseHTTPRequestHandler):
             data=data.replace("<!--CARDINAL_DHCP-->",dhcp_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_DHCP_MONITOR-->" in data:
             data=data.replace("<!--CARDINAL_DHCP_MONITOR-->",dhcp_panel(session[1],True),1)
+        if profile=="bastion-f200" and "<!--CARDINAL_NAT-->" in data:
+            data=data.replace("<!--CARDINAL_NAT-->",nat_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_FIREWALL-->" in data:
             data=data.replace("<!--CARDINAL_FIREWALL-->",firewall_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_ROUTING-->" in data:
@@ -920,7 +953,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
@@ -1067,7 +1100,7 @@ class Handler(BaseHTTPRequestHandler):
             raw=self.rfile.read(size)
             if len(raw)!=size:raise ValueError("Incomplete request")
             vals=parse_qs(raw.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=9)
-            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"source","destination","src","dst","protocol","port","verdict","log"} if op=="fw-add" else {"id"} if op in ("fw-remove","fw-up","fw-down") else set())
+            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","enabled"} if op=="dhcp-router" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"source","destination","src","dst","protocol","port","verdict","log"} if op=="fw-add" else {"id"} if op in ("fw-remove","fw-up","fw-down","nat-remove") else {"mode","lan","wan","network"}|({"protocol","external","target","internal"} if vals.get("mode")==["dnat"] else set()) if op=="nat-add" else set())
             if set(vals)!=expected or any(len(v)!=1 for v in vals.values()):raise ValueError("Invalid request fields")
             f={k:v[0] for k,v in vals.items()}
             if not hmac.compare_digest(f["csrf"].encode(),session[1].encode()):return self.respond(403,"Invalid session")
@@ -1082,17 +1115,23 @@ class Handler(BaseHTTPRequestHandler):
             elif op in ("dhcp-reserve","dhcp-unreserve"):
                 req.update(name=f["name"],mac=f["mac"].lower())
                 if op=="dhcp-reserve":req["address"]=f["address"]
+            elif op=="dhcp-router":
+                if f["enabled"] not in ("yes","no"):raise ValueError("Invalid router option")
+                req.update(name=f["name"],enabled=f["enabled"]=="yes")
             elif op=="route-add":req.update(name=f["name"],destination=f["destination"],gateway=f["gateway"],metric=int(f["metric"]))
             elif op=="route-remove":req["destination"]=f["destination"]
             elif op=="fw-add":
                 if f["log"] not in ("yes","no"):raise ValueError("Invalid logging option")
                 req.update({k:f[k] for k in ("source","destination","src","dst","protocol","port","verdict")},log=f["log"]=="yes")
-            elif op in ("fw-remove","fw-up","fw-down"):req["id"]=f["id"]
+            elif op in ("fw-remove","fw-up","fw-down","nat-remove"):req["id"]=f["id"]
+            elif op=="nat-add":
+                req.update({k:f[k] for k in ("mode","lan","wan","network")})
+                if f["mode"]=="dnat":req.update(protocol=f["protocol"],external=int(f["external"]),target=f["target"],internal=int(f["internal"]))
             network_request(req)
         except (ValueError,TypeError,KeyError,UnicodeError) as exc:
             return self.respond(400,'<p>'+html.escape(str(exc))+'</p><a href="'+html.escape(NETWORK_PAGE,quote=True)+'">Return to Ethernet</a>')
         except OSError:return self.respond(503,"Network worker unavailable")
-        return self.respond(303,location=FIREWALL_PAGE if op.startswith("fw-") else ROUTING_PAGE if op.startswith("route-") else NETWORK_PAGE)
+        return self.respond(303,location=NAT_PAGE if op.startswith("nat-") else FIREWALL_PAGE if op.startswith("fw-") else ROUTING_PAGE if op.startswith("route-") else NETWORK_PAGE)
 
     def log_message(self,fmt,*args): pass
 

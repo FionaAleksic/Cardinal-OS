@@ -322,6 +322,7 @@ def main():
     from cardinal_dhcp import DHCP
     from cardinal_routing import Routing,LinuxRoutes
     from cardinal_firewall import Firewall,Nft
+    from cardinal_nat import NAT
     import signal
     Nft().forward(False)
     engine=Engine(ROOT,Linux(),persistent=PERSIST)
@@ -336,7 +337,8 @@ def main():
     except Exception:engine.message="Pending recovery failed; local console required"
     dhcp=DHCP(engine,atomic)
     dhcp.boot()
-    firewall=Firewall(engine,atomic)
+    nat=NAT(engine,atomic)
+    firewall=Firewall(engine,atomic,nat=nat)
     routing=Routing(engine,atomic,LinuxRoutes(command),forwarding_allowed=lambda:firewall.active)
     stopping=False
     def stop_signal(*_):
@@ -347,14 +349,14 @@ def main():
     try:
         routing.boot()
         firewall.boot()
-        serve(engine,dhcp,routing,firewall,grp,lambda:stopping)
+        serve(engine,dhcp,routing,firewall,nat,grp,lambda:stopping)
     finally:
         try:firewall.stop()
         finally:
             routing.stop()
             dhcp.runner.stop()
 
-def serve(engine,dhcp,routing,firewall,grp,stopping):
+def serve(engine,dhcp,routing,firewall,nat,grp,stopping):
     path=ROOT/"control.sock";path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as server:
         server.bind(str(path));os.chown(path,0,grp.getgrnam("cardinal-web").gr_gid);path.chmod(0o660)
@@ -369,6 +371,7 @@ def serve(engine,dhcp,routing,firewall,grp,stopping):
             atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
             atomic(ROOT/"routing-status.json",{"updated":time.time(),**routing.status()},0o644)
             atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status()},0o644)
+            atomic(ROOT/"nat-status.json",{"updated":time.time(),**nat.status(firewall)},0o644)
             try:conn,_=server.accept()
             except socket.timeout:continue
             with conn:
@@ -383,6 +386,9 @@ def serve(engine,dhcp,routing,firewall,grp,stopping):
                     if isinstance(op,str) and op.startswith("fw-"):
                         firewall.change(req)
                         reply={"ok":True,"message":firewall.message}
+                    elif isinstance(op,str) and op.startswith("nat-"):
+                        nat.change(req,firewall.saved)
+                        reply={"ok":True,"message":"NAT draft saved; enable firewall to activate"}
                     elif firewall.active:
                         raise ValueError("Disable forwarding before changing network services")
                     elif isinstance(op,str) and op.startswith("dhcp-"):
@@ -392,6 +398,7 @@ def serve(engine,dhcp,routing,firewall,grp,stopping):
                         routing.change(req)
                         reply={"ok":True,"message":routing.message}
                     else:
+                        if op=="release" and nat.depends(req.get("name")):raise ValueError("Remove dependent NAT rules before releasing interface")
                         if op=="release" and firewall.depends(req.get("name")):raise ValueError("Remove dependent firewall rules before releasing interface")
                         if op=="release" and routing.depends(req.get("name")):raise ValueError("Remove dependent routes before releasing interface")
                         if op=="release" and req.get("name") in dhcp.pools:raise ValueError("Remove DHCP pool before releasing interface")
@@ -407,6 +414,7 @@ def serve(engine,dhcp,routing,firewall,grp,stopping):
                 atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
                 atomic(ROOT/"routing-status.json",{"updated":time.time(),**routing.status()},0o644)
                 atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status()},0o644)
+                atomic(ROOT/"nat-status.json",{"updated":time.time(),**nat.status(firewall)},0o644)
                 try:conn.sendall(json.dumps(reply).encode()+b"\n")
                 except OSError:pass
 

@@ -127,3 +127,7 @@
 ## BASTION F 200 v0.1.21-dev
 - Ordered IPv4 transit security policy with nftables, default deny, allow/drop/reject, stateful return traffic, CIDR and TCP/UDP/ICMP rules, logging/counters and explicit forwarding enable.
 - Interface dependency checks, expiring kernel gate, persistent policy, signed system CUP from 0.1.20-dev and isolated nftables CI packet test.
+
+## BASTION F 200 v0.1.22-dev
+- Persistent IPv4 NAT, masquerade/SNAT, scoped TCP/UDP virtual servers, firewall allow dependencies, translation counters and optional DHCP router option.
+- Signed CUP v2 from v0.1.21-dev, isolated NAT packet tests. WAN policy routing and DHCP client deferred.
