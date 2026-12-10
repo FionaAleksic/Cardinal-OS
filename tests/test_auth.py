@@ -201,6 +201,26 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             self.assertEqual(req("POST","/network/fw-add",fw,session)[0],303)
                             net.assert_called_once_with({"action":"fw-add","source":"eth1","destination":"eth2","src":"192.0.2.0/24","dst":"198.51.100.0/24","protocol":"icmp","port":"","verdict":"allow","log":True})
                             net.reset_mock()
+                            change={**fw,"id":"0123456789ab","csrf":"bad"}
+                            self.assertEqual(req("POST","/network/fw-edit",change,session)[0],403)
+                            change["csrf"]=stored[1]
+                            self.assertEqual(req("POST","/network/fw-edit",change)[0],403)
+                            self.assertEqual(req("POST","/network/fw-edit",change,session,"https://wrong.example")[0],403)
+                            self.assertEqual(req("POST","/network/fw-edit",{**change,"extra":"x"},session)[0],400)
+                            net.assert_not_called()
+                            code,headers,_=req("POST","/network/fw-edit",change,session)
+                            self.assertEqual(code,303)
+                            self.assertIn(("Location",web.FIREWALL_PAGE),list(headers.items()))
+                            net.assert_called_once_with({**{k:v for k,v in change.items() if k not in ("csrf","log")},"action":"fw-edit","log":True})
+                            for op in ("fw-clone","fw-rule-enable","fw-rule-disable"):
+                                net.reset_mock()
+                                fields={"id":change["id"],"csrf":"bad"}
+                                self.assertEqual(req("POST","/network/"+op,fields,session)[0],403)
+                                net.assert_not_called()
+                                fields["csrf"]=stored[1]
+                                self.assertEqual(req("POST","/network/"+op,fields,session)[0],303)
+                                net.assert_called_once_with({"action":op,"id":change["id"]})
+                            net.reset_mock()
                             nat={"csrf":"bad","mode":"dnat","lan":"eth1","wan":"eth2","network":"198.51.100.0/24","protocol":"tcp","external":"8443","target":"192.0.2.20","internal":"443"}
                             self.assertEqual(req("POST","/network/nat-add",nat,session)[0],403)
                             nat["csrf"]=stored[1]

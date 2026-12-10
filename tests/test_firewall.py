@@ -60,6 +60,71 @@ class FirewallTest(unittest.TestCase):
         self.nft.fail=True
         with self.assertRaises(ValueError):self.f.change({**REQ,"verdict":"deny"})
         self.assertEqual(len(self.f.saved["rules"]),1);self.assertTrue(self.f.active)
+    def test_rule_lifecycle_is_persistent_and_clones_start_disabled(self):
+        self.f.change(REQ)
+        self.f.change({**REQ,"verdict":"deny"})
+        first,second=[r["id"] for r in self.f.saved["rules"]]
+        self.f.change({"action":"fw-clone","id":first})
+        one,clone,two=self.f.saved["rules"]
+        self.assertNotEqual(first,clone["id"])
+        self.assertEqual((one["id"],two["id"]),(first,second))
+        self.assertIs(clone["enabled"],False)
+        self.f.change({**REQ,"action":"fw-edit","id":clone["id"],"port":"444","log":False})
+        updated=self.f.saved["rules"][1]
+        self.assertEqual(updated["port"],"444")
+        self.assertIs(updated["enabled"],False)
+        self.assertEqual([r["id"] for r in self.nft.rules],[first,second])
+        rendered=f.compile_rules(self.f.saved["rules"])
+        self.assertNotIn("cfw_"+clone["id"],rendered)
+        new=f.Firewall(self.engine,n.atomic,self.nft)
+        new.boot()
+        self.assertEqual(new.saved,self.f.saved)
+        new.change({"action":"fw-rule-enable","id":clone["id"]})
+        self.assertIn("cfw_"+clone["id"],f.compile_rules(new.saved["rules"]))
+        new.change({"action":"fw-rule-disable","id":first})
+        self.assertNotIn("tcp dport 443",f.compile_rules(new.saved["rules"][:2]))
+        new.change({"action":"fw-enable"})
+        self.assertTrue(new.active)
+        self.assertNotIn(first,[r["id"] for r in self.nft.rules])
+        old_events=self.nft.events.copy()
+        new.change({"action":"fw-clone","id":clone["id"]})
+        self.assertEqual(self.nft.events,old_events)
+
+    def test_last_allow_and_invalid_edits_leave_policy_untouched(self):
+        self.f.change(REQ)
+        id=self.f.saved["rules"][0]["id"]
+        self.f.change({"action":"fw-enable"})
+        saved=self.f.path.read_bytes()
+        for req in ({"action":"fw-rule-disable","id":id},
+                    {**REQ,"action":"fw-edit","id":id,"verdict":"deny"},
+                    {**REQ,"action":"fw-edit","id":id,"port":"0"},
+                    {"action":"fw-clone","id":id,"unexpected":True},
+                    {"action":"fw-rule-enable","id":"bad"}):
+            with self.subTest(req=req),self.assertRaises(ValueError):self.f.change(req)
+            self.assertEqual(self.f.path.read_bytes(),saved)
+            self.assertTrue(self.f.active)
+        self.f.change({"action":"fw-disable"})
+        self.f.change({"action":"fw-rule-disable","id":id})
+        with self.assertRaises(ValueError):self.f.change({"action":"fw-enable"})
+        self.assertFalse(self.f.active)
+        self.assertNotIn("established,related",f.compile_rules(self.f.saved["rules"]))
+
+    def test_disabled_rule_identity_and_object_refs(self):
+        self.f.objects.change({"action":"object-save","name":"Server","kind":"host","value":"198.51.100.10"},[])
+        self.f.append_object_rules({"action":"object-rule-add","source":"eth1","destination":"eth2","src":"any","dst":"Server","service":"any","verdict":"allow","log":False})
+        current=self.f.saved["rules"][0]
+        id=current["id"]
+        req={**REQ,"action":"fw-edit","id":id,"src":current["src"],"dst":current["dst"],"protocol":"any","port":"","verdict":"deny"}
+        self.f.change(req)
+        self.assertEqual(self.f.saved["rules"][0]["objects"],current["objects"])
+        with self.assertRaisesRegex(ValueError,"object rule"):self.f.change({**req,"dst":"198.51.100.12/32"})
+        self.f.change({"action":"fw-clone","id":id})
+        clone=self.f.saved["rules"][1]
+        self.assertEqual(clone["objects"],current["objects"])
+        self.engine.state["committed"].pop("eth2")
+        with self.assertRaisesRegex(ValueError,"identity changed"):self.f.change({"action":"fw-rule-enable","id":clone["id"]})
+        self.assertFalse(self.f.active)
+
     def test_pending_trial(self):
         self.f.change(REQ);self.engine.state["pending"]={"config":{}}
         with self.assertRaises(ValueError):self.f.change({"action":"fw-enable"})
@@ -79,3 +144,8 @@ class FirewallTest(unittest.TestCase):
         status={"updated":time.time(),**self.f.status()}
         with patch.object(w.FIREWALL_STATE.__class__,"read_text",return_value=json.dumps(status)),patch.object(w,"network_state",return_value={"committed":list(self.engine.desired.values()),"pending":None}):
             p=w.firewall_panel("csrf");self.assertIn("Default deny",p);self.assertIn("Add rule",p);self.assertIn("443",p)
+            self.assertIn('action="/network/fw-edit"',p)
+            self.assertIn('action="/network/fw-rule-disable"',p)
+            self.assertIn('action="/network/fw-clone"',p)
+            self.assertIn('<option value="eth2" selected>',p)
+            self.assertIn('name="port" value="443"',p)

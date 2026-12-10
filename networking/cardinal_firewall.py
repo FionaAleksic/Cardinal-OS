@@ -36,7 +36,13 @@ def normalize(req,interfaces):
     if req["verdict"] not in ("allow","deny","reject") or type(req["log"])!=bool:raise ValueError("Invalid action")
     return {"source":interfaces[a].copy(),"destination":interfaces[b].copy(),"src":nets[0],"dst":nets[1],"protocol":proto,"port":port,"verdict":req["verdict"],"log":req["log"]}
 
+def enabled_rules(rules):
+    # Existing documents have no per-rule flag: preserve their enabled state.
+    # Any explicitly malformed flag is excluded by the renderer as well.
+    return [r for r in rules if r.get("enabled",True) is True]
+
 def compile_rules(rules,nat_lines=()):
+    rules=enabled_rules(rules)
     lines=[f"destroy table ip {TABLE}",f"table ip {TABLE} {{",
            " set alive { type iface_index; flags timeout; timeout 12s; }",
            " chain transit { type filter hook forward priority -10; policy drop;",
@@ -109,15 +115,19 @@ class Firewall:
             ids.add(id)
             a,b=r["source"]["name"],r["destination"]["name"]
             req={"action":"fw-add","source":a,"destination":b,**{k:r[k] for k in ("src","dst","protocol","port","verdict","log")}}
-            lookup=interfaces if state["enabled"] else {a:r["source"],b:r["destination"]}
-            plain={k:v for k,v in r.items() if k!="objects"}
+            if "enabled" in r and r["enabled"] is not False:
+                raise ValueError("Invalid rule enabled flag")
+            lookup=interfaces if state["enabled"] and r.get("enabled",True) else {a:r["source"],b:r["destination"]}
+            plain={k:v for k,v in r.items() if k not in ("objects","enabled")}
             if {**normalize(req,lookup),"id":id}!=plain:raise ValueError("Rule or interface identity changed")
             if "objects" in r:self.objects.verify_rule(r)
         if state["enabled"]:
             if self.wan:self.wan.health()
             if self.engine.state["pending"] or not self.engine.backend.management_ready():raise ValueError("Management not ready or interface trial active")
-            if not any(r["verdict"]=="allow" for r in state["rules"]):raise ValueError("Create at least one allow rule")
-            for name in sorted({r[k]["name"] for r in state["rules"] for k in ("source","destination")}):
+            rules=enabled_rules(state["rules"])
+            if not any(r["verdict"]=="allow" for r in rules):
+                raise ValueError("Keep at least one enabled allow rule or disable forwarding first")
+            for name in sorted({r[k]["name"] for r in rules for k in ("source","destination")}):
                 c=interfaces[name];self.engine.verify(c)
                 link=self.engine.backend.identity(c)
                 if link.get("master") or len(link.get("addr_info",[]))!=1:raise ValueError("Policy interface must have one IPv4 address")
@@ -143,8 +153,8 @@ class Firewall:
             else:
                 from cardinal_nat import compile_nat
             nat_rules=self.nat.validate(state) if state["enabled"] else []
-            self.backend.install(state["rules"],compile_nat(nat_rules))
-        else:self.backend.install(state["rules"])
+            self.backend.install(enabled_rules(state["rules"]),compile_nat(nat_rules))
+        else:self.backend.install(enabled_rules(state["rules"]))
         self.counts={};self.nat_counts={}
         if state["enabled"]:
             self.backend.refresh(indices)
@@ -177,11 +187,39 @@ class Firewall:
         elif op=="fw-add":
             if len(new["rules"])>=LIMIT:raise ValueError("Rule limit reached")
             new["rules"].append({**normalize(req,self.interfaces()),"id":secrets.token_hex(6)})
-        elif op in ("fw-remove","fw-up","fw-down"):
-            if set(req)!={"action","id"}:raise ValueError("Invalid rule request")
+        elif op in ("fw-remove","fw-up","fw-down","fw-edit","fw-clone","fw-rule-enable","fw-rule-disable"):
+            fields={"action","id"}
+            if op=="fw-edit":fields.update(("source","destination","src","dst","protocol","port","verdict","log"))
+            if set(req)!=fields or not isinstance(req["id"],str) or not ID.fullmatch(req["id"]):
+                raise ValueError("Invalid rule request")
             i=next((i for i,r in enumerate(new["rules"]) if r["id"]==req["id"]),None)
             if i is None:raise ValueError("Unknown rule")
+            current=new["rules"][i]
+            if op in ("fw-edit","fw-clone","fw-rule-enable","fw-rule-disable") and self.engine.state["pending"]:
+                raise ValueError("Finish the interface trial before editing policy")
             if op=="fw-remove":new["rules"].pop(i)
+            elif op=="fw-clone":
+                if len(new["rules"])>=LIMIT:raise ValueError("Rule limit reached")
+                new["rules"].insert(i+1,{**current,"id":secrets.token_hex(6),"enabled":False})
+            elif op=="fw-edit":
+                raw={k:v for k,v in req.items() if k!="id"}
+                raw["action"]="fw-add"
+                interfaces=self.interfaces()
+                rule=normalize(raw,interfaces)
+                for k in ("source","destination"):
+                    if current[k]["name"]==rule[k]["name"] and current[k]!=rule[k]:
+                        raise ValueError("Rule interface identity changed; recreate the rule")
+                # Keep object provenance. Only action/logging can be changed on
+                # an expanded object rule; a new selector needs a new expansion.
+                if "objects" in current and any(rule[k]!=current[k] for k in ("source","destination","src","dst","protocol","port")):
+                    raise ValueError("Recreate the object rule to change its selectors")
+                new["rules"][i]={**current,**rule}
+            elif op=="fw-rule-enable":
+                interfaces=self.interfaces()
+                if any(interfaces.get(current[k]["name"])!=current[k] for k in ("source","destination")):
+                    raise ValueError("Rule interface identity changed; recreate the rule")
+                current.pop("enabled",None)
+            elif op=="fw-rule-disable":current["enabled"]=False
             else:
                 j=i+(-1 if op=="fw-up" else 1)
                 if not 0<=j<len(new["rules"]):raise ValueError("Rule already at boundary")
@@ -193,6 +231,12 @@ class Firewall:
             self.message="Forwarding disabled";return
         self.validate(new)
         if self.nat and new["enabled"]:self.nat.validate(new)
+        if op in ("fw-clone","fw-edit","fw-rule-enable","fw-rule-disable") and enabled_rules(new["rules"])==enabled_rules(self.saved["rules"]):
+            # Editing a disabled draft must not interrupt forwarding or reset
+            # counters for unrelated runtime rules.
+            self.atomic(self.path,new);self.saved=new
+            self.message="Policy saved; runtime unchanged"
+            return
         old=self.saved
         try:
             self.apply(new);self.atomic(self.path,new)

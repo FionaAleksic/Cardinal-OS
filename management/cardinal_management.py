@@ -988,26 +988,55 @@ def firewall_panel(csrf):
     token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
     def form(op,content,label):
         return f'<form method="post" action="/network/fw-{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
+    def select(name,choices,value):
+        options="".join(f'<option value="{e(key)}"{" selected" if key==value else ""}>{e(label)}</option>' for key,label in choices)
+        return f'<select name="{e(name)}">{options}</select>'
+    ports=[(c["name"],c["role"]+" / "+c["name"]) for c in n["committed"]]
+    def editor(rule=None):
+        rule=rule or {}
+        tracked="objects" in rule
+        def value(k):
+            return rule.get(k,"0.0.0.0/0" if k in ("src","dst") else "")
+        def selector(k,label,choices):
+            v=rule[k]["name"] if k in ("source","destination") and k in rule else value(k)
+            return f'<input type="hidden" name="{k}" value="{e(v)}">' if tracked else f'<label>{label} '+select(k,choices,v)+'</label>'
+        def entry(k,label,required=False):
+            v=e(value(k))
+            return f'<input type="hidden" name="{k}" value="{v}">' if tracked else f'<label>{label} <input name="{k}" value="{v}"{" required" if required else ""}></label>'
+        controls=selector("source","From",ports)+selector("destination","To",ports)
+        controls+=entry("src","Source IPv4 CIDR",True)+entry("dst","Destination IPv4 CIDR",True)
+        controls+=selector("protocol","Protocol",[(x,x) for x in ("any","tcp","udp","icmp")])
+        controls+=entry("port","Destination port/range (TCP/UDP only)")
+        controls+=f'<label>Action {select("verdict",[(x,x) for x in ("deny","allow","reject")],value("verdict"))}</label>'
+        controls+=f'<label>Log {select("log",[("no","No"),("yes","Yes")],"yes" if rule.get("log") else "no")}</label>'
+        if tracked:controls='<p>Object-derived selectors are fixed. Recreate the object rule to change them.</p>'+controls
+        return controls
+    editable=len(ports)>=2 and not n["pending"]
     rows=[]
     for i,r in enumerate(s["rules"],1):
         field=f'<input type="hidden" name="id" value="{e(r["id"])}">'
+        on=r.get("enabled",True)
         c=s["counters"].get(r["id"],{})
         actions=form("remove",field,"Remove")
         if i>1:actions+=form("up",field,"Move up")
         if i<len(s["rules"]):actions+=form("down",field,"Move down")
-        vals=[i,r["source"]["role"]+" / "+r["source"]["name"],r["destination"]["role"]+" / "+r["destination"]["name"],r["src"]+(" ("+r["objects"]["src"]+")" if "objects" in r else ""),r["dst"]+(" ("+r["objects"]["dst"]+")" if "objects" in r else ""),r["protocol"]+" "+r["port"]+(" ("+r["objects"]["service"]+")" if "objects" in r else ""),r["verdict"],"Yes" if r["log"] else "No",c.get("packets","-")]
+        if editable:
+            actions+=form("rule-disable" if on else "rule-enable",field,"Disable rule" if on else "Enable rule")
+            actions+=form("clone",field,"Clone disabled")
+            if all(any(cfg==r[k] for cfg in n["committed"]) for k in ("source","destination")):
+                actions+='<details><summary>Edit rule</summary>'+form("edit",field+editor(r),"Save rule")+'</details>'
+        vals=[i,"Enabled" if on else "Disabled",r["source"]["role"]+" / "+r["source"]["name"],r["destination"]["role"]+" / "+r["destination"]["name"],r["src"]+(" ("+r["objects"]["src"]+")" if "objects" in r else ""),r["dst"]+(" ("+r["objects"]["dst"]+")" if "objects" in r else ""),r["protocol"]+" "+r["port"]+(" ("+r["objects"]["service"]+")" if "objects" in r else ""),r["verdict"],"Yes" if r["log"] else "No",c.get("packets","-") if on else "-"]
         rows.append("<tr>"+''.join("<td>"+e(v)+"</td>" for v in vals)+"<td>"+actions+"</td></tr>")
-    out='<section class="panel"><h2>IPv4 Security Policy — Forwarding</h2><p>'+e(s["message"])+'</p><p>Forwarding: '+("Active" if s["active"] else "Disabled")+'; saved intent: '+("Enabled" if s["enabled"] else "Disabled")+'. Default deny. Established/related return traffic for allowed interface pairs precedes user rules. Existing sessions can survive edits. Local input/output, IPv6 and NAT are not managed here. Dynamic outbound uplink is managed separately under Routing / Static Route. Use only in an isolated lab.</p><p><a href="'+e(FIREWALL_PAGE)+'">Refresh counters</a> · Counters reset on policy reload; logs are rate limited in kernel journal.</p>'
+    out='<section class="panel"><h2>IPv4 Security Policy — Forwarding</h2><p>'+e(s["message"])+'</p><p>Forwarding: '+("Active" if s["active"] else "Disabled")+'; saved intent: '+("Enabled" if s["enabled"] else "Disabled")+'. Default deny. Disabled rules do not match traffic. Clones are disabled until reviewed and enabled. If a change would remove the last enabled allow rule or a required NAT allow, disable forwarding first. Established/related traffic for still-allowed interface pairs precedes user rules; existing sessions can survive edits or rule changes. Local input/output, IPv6 and NAT are not managed here. Dynamic outbound uplink is managed separately under Routing / Static Route. Use only in an isolated lab.</p><p><a href="'+e(FIREWALL_PAGE)+'">Refresh counters</a> · Counters reset on policy reload; logs are rate limited in kernel journal.</p>'
     if s.get("dynamic_uplink_active"):
         out+='<p>Dynamic outbound forwarding is ACTIVE. Use WAN Policy Routing to configure it; static rules below are inactive.</p>'+form("disable","","Disable dynamic forwarding")
         return out+'</section>'
     out+=form("disable" if s["active"] or s["enabled"] else "enable","","Disable forwarding" if s["active"] or s["enabled"] else "Enable IPv4 forwarding")
     if s["enabled"] and not s["active"]:out+=form("retry","","Retry saved policy")
-    out+='<table><thead><tr><th>#</th><th>From zone / port</th><th>To zone / port</th><th>Source CIDR</th><th>Destination CIDR</th><th>Service</th><th>Action</th><th>Log</th><th>Packets</th><th>Actions</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="10">No rules; default deny</td></tr>')+'</tbody></table>'
-    options="".join(f'<option value="{e(c["name"])}">{e(c["role"]+" / "+c["name"])}</option>' for c in n["committed"])
-    if len(n["committed"])>=2 and not n["pending"]:
-        out+='<h3>Add rule</h3>'+form("add",'<label>From <select name="source">'+options+'</select></label><label>To <select name="destination">'+options+'</select></label><label>Source IPv4 CIDR <input name="src" value="0.0.0.0/0" required></label><label>Destination IPv4 CIDR <input name="dst" value="0.0.0.0/0" required></label><label>Protocol <select name="protocol"><option>any</option><option>tcp</option><option>udp</option><option>icmp</option></select></label><label>Destination port/range (TCP/UDP only) <input name="port"></label><label>Action <select name="verdict"><option>deny</option><option>allow</option><option>reject</option></select></label><label>Log <select name="log"><option>no</option><option>yes</option></select></label>',"Add rule")
-    else:out+='<p>Confirm two separate data interfaces before creating a rule.</p>'
+    out+='<table><thead><tr><th>#</th><th>Rule state</th><th>From zone / port</th><th>To zone / port</th><th>Source CIDR</th><th>Destination CIDR</th><th>Service</th><th>Action</th><th>Log</th><th>Packets</th><th>Actions</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="11">No rules; default deny</td></tr>')+'</tbody></table>'
+    if editable:
+        out+='<h3>Add rule</h3>'+form("add",editor(),"Add rule")
+    else:out+='<p>Confirm two separate data interfaces before creating or editing a rule.</p>'
     return out+'</section>'
 
 
@@ -1136,7 +1165,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router","/network/wan-save","/network/wan-remove","/network/wan-retry","/network/wan-probe","/network/wan-discover","/network/dynamic-save","/network/dynamic-reconnect","/network/dynamic-remove","/network/uplink-enable","/network/uplink-disable","/network/uplink-retry","/network/dns-save","/network/dns-disable","/network/dns-probe","/network/zone-add","/network/zone-remove","/network/zone-assign","/network/zone-unassign","/network/zone-rule-add","/network/object-save","/network/object-remove","/network/object-rule-add"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-edit","/network/fw-clone","/network/fw-rule-enable","/network/fw-rule-disable","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router","/network/wan-save","/network/wan-remove","/network/wan-retry","/network/wan-probe","/network/wan-discover","/network/dynamic-save","/network/dynamic-reconnect","/network/dynamic-remove","/network/uplink-enable","/network/uplink-disable","/network/uplink-retry","/network/dns-save","/network/dns-disable","/network/dns-probe","/network/zone-add","/network/zone-remove","/network/zone-assign","/network/zone-unassign","/network/zone-rule-add","/network/object-save","/network/object-remove","/network/object-rule-add"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
@@ -1282,8 +1311,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<size<=4096:raise ValueError("Invalid request size")
             raw=self.rfile.read(size)
             if len(raw)!=size:raise ValueError("Incomplete request")
-            vals=parse_qs(raw.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=9)
-            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","enabled"} if op=="dhcp-router" else {"lan","wan","gateway"} if op=="wan-save" else {"nic"} if op=="dynamic-save" else {"lan"} if op=="uplink-enable" else {"mode","servers"} if op=="dns-save" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"name","kind","value"} if op=="object-save" else {"name"} if op=="object-remove" else {"source","destination","src","dst","service","verdict","log"} if op=="object-rule-add" else {"zone"} if op in ("zone-add","zone-remove") else {"zone","name"} if op in ("zone-assign","zone-unassign") else {"source","destination","src","dst","protocol","port","verdict","log"} if op in ("fw-add","zone-rule-add") else {"id"} if op in ("fw-remove","fw-up","fw-down","nat-remove") else {"mode","lan","wan","network"}|({"protocol","external","target","internal"} if vals.get("mode")==["dnat"] else set()) if op=="nat-add" else set())
+            vals=parse_qs(raw.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=10 if op=="fw-edit" else 9)
+            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","enabled"} if op=="dhcp-router" else {"lan","wan","gateway"} if op=="wan-save" else {"nic"} if op=="dynamic-save" else {"lan"} if op=="uplink-enable" else {"mode","servers"} if op=="dns-save" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"name","kind","value"} if op=="object-save" else {"name"} if op=="object-remove" else {"source","destination","src","dst","service","verdict","log"} if op=="object-rule-add" else {"zone"} if op in ("zone-add","zone-remove") else {"zone","name"} if op in ("zone-assign","zone-unassign") else {"source","destination","src","dst","protocol","port","verdict","log"} if op in ("fw-add","zone-rule-add") else {"id","source","destination","src","dst","protocol","port","verdict","log"} if op=="fw-edit" else {"id"} if op in ("fw-remove","fw-up","fw-down","fw-clone","fw-rule-enable","fw-rule-disable","nat-remove") else {"mode","lan","wan","network"}|({"protocol","external","target","internal"} if vals.get("mode")==["dnat"] else set()) if op=="nat-add" else set())
             if set(vals)!=expected or any(len(v)!=1 for v in vals.values()):raise ValueError("Invalid request fields")
             f={k:v[0] for k,v in vals.items()}
             if not hmac.compare_digest(f["csrf"].encode(),session[1].encode()):return self.respond(403,"Invalid session")
@@ -1316,10 +1345,11 @@ class Handler(BaseHTTPRequestHandler):
             elif op in ("zone-add","zone-remove","zone-assign","zone-unassign"):
                 req.update(zone=f["zone"])
                 if "name" in f:req["name"]=f["name"]
-            elif op in ("fw-add","zone-rule-add"):
+            elif op in ("fw-add","fw-edit","zone-rule-add"):
                 if f["log"] not in ("yes","no"):raise ValueError("Invalid logging option")
                 req.update({k:f[k] for k in ("source","destination","src","dst","protocol","port","verdict")},log=f["log"]=="yes")
-            elif op in ("fw-remove","fw-up","fw-down","nat-remove"):req["id"]=f["id"]
+                if op=="fw-edit":req["id"]=f["id"]
+            elif op in ("fw-remove","fw-up","fw-down","fw-clone","fw-rule-enable","fw-rule-disable","nat-remove"):req["id"]=f["id"]
             elif op=="nat-add":
                 req.update({k:f[k] for k in ("mode","lan","wan","network")})
                 if f["mode"]=="dnat":req.update(protocol=f["protocol"],external=int(f["external"]),target=f["target"],internal=int(f["internal"]))

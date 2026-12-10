@@ -54,6 +54,14 @@ try:
     deny={**rule,"id":"abcdef123456","verdict":"deny"}
     n.install([deny,rule]);n.refresh(indices)
     assert not ping(0,"198.51.100.2"),"First match deny failed"
+    n.install([{**deny,"enabled":False},rule]);n.refresh(indices)
+    assert ping(0,"198.51.100.2"),"Disabled deny still matched a fresh flow"
+    assert deny["id"] not in n.counters()
+    n.install([{**rule,"enabled":False}]);n.refresh(indices)
+    assert not ping(0,"198.51.100.2"),"Disabled allow passed a fresh flow"
+    assert rule["id"] not in n.counters()
+    n.install([rule]);n.refresh(indices)
+    assert ping(0,"198.51.100.2"),"Fresh flow blocked after re-enabling rule"
     # Check all supported protocol/action syntax too.
     n.install([{**rule,"protocol":"tcp","port":"80-81","verdict":"reject"},{**rule,"id":"bbbbbbbbbbbb","protocol":"udp","port":"53"}])
     print("Isolated nftables packet tests passed")

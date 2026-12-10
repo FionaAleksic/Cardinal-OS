@@ -47,6 +47,22 @@ class NATTest(unittest.TestCase):
         self.assertIn("hook input",raw)
         with self.assertRaises(ValueError):self.f.change({"action":"fw-remove","id":self.f.saved["rules"][1]["id"]})
         self.assertTrue(self.f.active)
+    def test_disabled_rule_cannot_authorize_active_nat(self):
+        self.change(IN)
+        self.f.change(REQ)
+        self.f.change(ALLOW_IN)
+        id=self.f.saved["rules"][1]["id"]
+        self.f.change({"action":"fw-enable"})
+        before=self.f.path.read_bytes()
+        with self.assertRaisesRegex(ValueError,"NAT requires"):
+            self.f.change({"action":"fw-rule-disable","id":id})
+        self.assertEqual(self.f.path.read_bytes(),before)
+        self.assertTrue(self.f.active)
+        self.f.change({"action":"fw-disable"})
+        self.f.change({"action":"fw-rule-disable","id":id})
+        with self.assertRaisesRegex(ValueError,"NAT requires"):
+            self.f.change({"action":"fw-enable"})
+        self.assertFalse(self.f.active)
     def test_validation(self):
         for req in ({**OUT,"network":"0.0.0.0/0"},{**OUT,"wan":"eth0"},{**IN,"target":"192.0.2.1"},{**IN,"target":"192.0.2.255"},{**IN,"external":0},{**IN,"protocol":"icmp"},{**IN,"target":"192.0.2.20;drop"}):
             with self.assertRaises(ValueError):self.change(req)

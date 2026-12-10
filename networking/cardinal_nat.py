@@ -38,7 +38,7 @@ def normalize(req,interfaces):
     return result
 
 def covers(rule,r):
-    if rule["verdict"]!="allow":return False
+    if rule.get("enabled",True) is not True or rule["verdict"]!="allow":return False
     a,b=rule["source"]["name"],rule["destination"]["name"]
     src,dst=ip.IPv4Network(rule["src"]),ip.IPv4Network(rule["dst"])
     if r["mode"]=="dnat":
