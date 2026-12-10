@@ -1,3 +1,6 @@
+import json
+import os
+import stat
 import tempfile
 from pathlib import Path
 import unittest
@@ -124,6 +127,148 @@ class FirewallTest(unittest.TestCase):
         self.engine.state["committed"].pop("eth2")
         with self.assertRaisesRegex(ValueError,"identity changed"):self.f.change({"action":"fw-rule-enable","id":clone["id"]})
         self.assertFalse(self.f.active)
+
+    def reloaded(self):
+        new=f.Firewall(self.engine,n.atomic,self.nft)
+        new.boot()
+        return new
+
+    def test_legacy_projection_and_prototype_migration(self):
+        self.f.change(REQ)
+        id=self.f.saved["rules"][0]["id"]
+        self.f.change({"action":"fw-clone","id":id})
+        self.f.change({"action":"fw-enable"})
+        self.assertEqual(json.loads(self.f.path.read_text()),{"enabled":True,"rules":[self.f.saved["rules"][0]]})
+        self.assertEqual(self.reloaded().saved,self.f.saved)
+        self.assertTrue(self.nft.enabled)
+        # Reproduce the unpublished prototype's inline state, before any journal.
+        self.f.storage.journal.unlink()
+        n.atomic(self.f.path,self.f.saved)
+        new=self.reloaded()
+        self.assertTrue(new.active)
+        self.assertEqual(new.saved,self.f.saved)
+        self.assertEqual(json.loads(new.path.read_text()),f.legacy_policy(self.f.saved))
+        self.assertEqual(self.reloaded().saved,new.saved)
+
+    def test_interruption_before_projection_commit_uses_previous_generation(self):
+        self.f.change(REQ)
+        id=self.f.saved["rules"][0]["id"]
+        self.f.change({"action":"fw-clone","id":id})
+        clone=self.f.saved["rules"][1]["id"]
+        self.f.change({"action":"fw-enable"})
+        before=self.f.saved
+        def fail_projection(path,state):
+            if path==self.f.path:raise OSError("projection interruption")
+            n.atomic(path,state)
+        self.f.storage.atomic=fail_projection
+        with self.assertRaisesRegex(OSError,"projection interruption"):
+            self.f.change({"action":"fw-rule-enable","id":clone})
+        self.assertTrue(self.f.active)
+        self.assertEqual(self.reloaded().saved,before)
+        self.assertEqual(json.loads(self.f.path.read_text()),f.legacy_policy(before))
+
+    def test_interruption_after_projection_commit_uses_new_generation(self):
+        self.f.change(REQ)
+        id=self.f.saved["rules"][0]["id"]
+        self.f.change({"action":"fw-clone","id":id})
+        clone=self.f.saved["rules"][1]["id"]
+        self.f.change({"action":"fw-enable"})
+        def fail_cleanup(path,state):
+            if path==self.f.storage.journal and state["before"] is None:raise OSError("journal cleanup interruption")
+            n.atomic(path,state)
+        self.f.storage.atomic=fail_cleanup
+        self.f.change({"action":"fw-rule-enable","id":clone})
+        self.assertTrue(self.f.active)
+        new=self.reloaded()
+        self.assertEqual(new.saved,self.f.saved)
+        self.assertTrue(new.active)
+        self.assertEqual(len(json.loads(new.path.read_text())["rules"]),2)
+
+    def test_older_version_edit_preserved_with_detached_drafts(self):
+        self.f.change(REQ)
+        active=self.f.saved["rules"][0]
+        self.f.change({"action":"fw-clone","id":active["id"]})
+        draft=self.f.saved["rules"][1]
+        self.f.change({"action":"fw-enable"})
+        # Simulate the legacy binary editing only the legacy projection.
+        legacy={"enabled":True,"rules":[{**active,"port":"8443"}]}
+        n.atomic(self.f.path,legacy)
+        new=self.reloaded()
+        self.assertTrue(new.active)
+        self.assertEqual(new.saved["rules"],[legacy["rules"][0],draft])
+        self.assertEqual(self.nft.rules,legacy["rules"])
+        new.change({"action":"fw-clone","id":active["id"]})
+        self.assertEqual(self.reloaded().saved,new.saved)
+
+    def test_downgrade_added_rules_dont_discard_unplaced_drafts(self):
+        self.f.change(REQ)
+        active=self.f.saved["rules"][0]
+        self.f.change({"action":"fw-clone","id":active["id"]})
+        draft=self.f.saved["rules"][1]
+        legacy={"enabled":True,"rules":[{**active,"id":format(i,"012x")} for i in range(f.LIMIT)]}
+        n.atomic(self.f.path,legacy)
+        new=self.reloaded()
+        self.assertTrue(new.active)
+        self.assertEqual(new.archive,[draft])
+        self.assertIn("archived disabled drafts: 1",new.status()["message"])
+        removed=legacy["rules"][0]["id"]
+        new.change({"action":"fw-remove","id":removed})
+        self.assertEqual(new.archive,[])
+        self.assertEqual(new.saved["rules"][-1],draft)
+        self.assertNotIn(draft["id"],[r["id"] for r in self.nft.rules])
+        self.assertEqual(self.reloaded().saved,new.saved)
+
+    def test_new_runtime_does_not_activate_draft_with_object_drift(self):
+        self.f.change(REQ)
+        self.f.objects.change({"action":"object-save","name":"Server","kind":"host","value":"198.51.100.10"},[])
+        self.f.append_object_rules({"action":"object-rule-add","source":"eth1","destination":"eth2","src":"any","dst":"Server","service":"any","verdict":"allow","log":False})
+        obj=self.f.saved["rules"][1]
+        self.f.change({"action":"fw-rule-disable","id":obj["id"]})
+        self.f.change({"action":"fw-enable"})
+        # The older binary sees no reference from a sidecar draft.
+        n.atomic(self.f.objects.path,{"Server":{"kind":"host","value":"198.51.100.11"}})
+        new=self.reloaded()
+        self.assertTrue(new.active)
+        self.assertEqual(new.saved["rules"][1],{**obj,"enabled":False})
+        self.assertNotIn(obj["id"],[r["id"] for r in self.nft.rules])
+        with self.assertRaisesRegex(ValueError,"Object rule no longer matches"):
+            new.change({"action":"fw-rule-enable","id":obj["id"]})
+        self.assertTrue(new.active)
+
+    def test_malformed_sidecar_closes_without_overwriting_policy(self):
+        self.f.change(REQ)
+        self.f.change({"action":"fw-enable"})
+        self.f.storage.journal.write_text("invalid")
+        saved=self.f.path.read_bytes()
+        new=self.reloaded()
+        self.assertFalse(new.active)
+        self.assertFalse(self.nft.enabled)
+        self.assertIn("Invalid firewall storage", new.message)
+        with self.assertRaisesRegex(ValueError,"Invalid firewall storage"):
+            new.change({"action":"fw-clone","id":self.f.saved["rules"][0]["id"]})
+        self.assertEqual(self.f.path.read_bytes(),saved)
+        self.assertEqual(self.f.storage.journal.read_text(),"invalid")
+
+    def test_oversized_sidecar_closes_without_overwriting_policy(self):
+        self.f.change(REQ)
+        self.f.change({"action":"fw-enable"})
+        self.f.storage.journal.write_bytes(b" "* (f.POLICY_FILE_LIMIT+1))
+        new=self.reloaded()
+        self.assertFalse(new.active)
+        self.assertFalse(self.nft.enabled)
+        self.assertIn("Firewall storage too large",new.message)
+        self.assertEqual(self.f.storage.journal.stat().st_size,f.POLICY_FILE_LIMIT+1)
+
+    @unittest.skipIf(os.name=="nt","POSIX permissions required")
+    def test_sidecar_is_private_and_rejects_broader_permissions(self):
+        self.f.change(REQ)
+        self.f.change({"action":"fw-clone","id":self.f.saved["rules"][0]["id"]})
+        self.assertEqual(stat.S_IMODE(self.f.storage.journal.stat().st_mode),0o600)
+        self.f.storage.journal.chmod(0o644)
+        new=self.reloaded()
+        self.assertFalse(new.active)
+        self.assertFalse(self.nft.enabled)
+        self.assertIn("Firewall draft journal must be private",new.message)
 
     def test_pending_trial(self):
         self.f.change(REQ);self.engine.state["pending"]={"config":{}}

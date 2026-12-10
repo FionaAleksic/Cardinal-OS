@@ -2,14 +2,18 @@
 """Explicit IPv4 transit policy; independent of imported vendor drafts."""
 import ipaddress as ip
 import json
+import os
 import re
 import secrets
+import stat
 import subprocess
 import time
 from pathlib import Path
 
 TABLE="cardinal_forward"
 LIMIT=32
+ARCHIVE_LIMIT=128
+POLICY_FILE_LIMIT=512*1024
 ID=re.compile(r"[0-9a-f]{12}\Z")
 NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\Z")
 FORWARD=Path("/proc/sys/net/ipv4/ip_forward")
@@ -95,6 +99,129 @@ class Nft:
                     if "counter" in e:counts[comment[len(prefix):]]=e["counter"]
         return counts
 
+def legacy_policy(state):
+    """Only enabled rules may be stored in the v0.1.29-visible file."""
+    return {"enabled":state["enabled"],"rules":enabled_rules(state["rules"])}
+
+def disabled_drafts(state):
+    return [r for r in state["rules"] if r.get("enabled") is False]
+
+def restore_drafts(state,drafts):
+    """Reconcile against an older binary's edits without replaying active rules."""
+    state={**state,"rules":state["rules"].copy()}
+    ids={r["id"] for r in state["rules"]}
+    archived=[]
+    for rule in drafts:
+        if rule.get("enabled") is not False:
+            raise ValueError("Invalid disabled draft storage")
+        if rule["id"] not in ids and len(state["rules"])<LIMIT:
+            state["rules"].append(rule)
+            ids.add(rule["id"])
+        else:
+            archived.append(rule)
+    if len(archived)>ARCHIVE_LIMIT:raise ValueError("Too many archived disabled drafts")
+    return state,archived
+
+class PolicyStorage:
+    """Legacy runtime projection plus a bounded, root-only draft journal.
+
+    The legacy file alone defines active intent. Each journal snapshot must
+    project exactly to those bytes' parsed meaning before its order is used.
+    An older version can change the legacy file: preserve only disabled
+    snapshots in that case, and never restore stale enabled rules.
+    """
+    def __init__(self,path,atomic):
+        self.path=path
+        self.journal=path.with_name("firewall-drafts.json")
+        self.atomic=atomic
+
+    @staticmethod
+    def read_json(path,private=False):
+        with path.open("rb") as stream:
+            if private and os.name!="nt":
+                info=os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o077:
+                    raise ValueError("Firewall draft journal must be private")
+            raw=stream.read(POLICY_FILE_LIMIT+1)
+        if len(raw)>POLICY_FILE_LIMIT:raise ValueError("Firewall storage too large")
+        return json.loads(raw)
+
+    @staticmethod
+    def rule_list(rules,limit,archive=False):
+        if not isinstance(rules,list) or len(rules)>limit:raise ValueError("Invalid firewall rule list")
+        ids=set()
+        for rule in rules:
+            if not isinstance(rule,dict) or not isinstance(rule.get("id"),str) or not ID.fullmatch(rule["id"]) or rule["id"] in ids:
+                raise ValueError("Invalid firewall rule ID")
+            if (archive or "enabled" in rule) and rule.get("enabled") is not False:
+                raise ValueError("Invalid stored firewall rule flag")
+            ids.add(rule["id"])
+
+    @classmethod
+    def state_shape(cls,state):
+        if not isinstance(state,dict) or set(state)!={"enabled","rules"} or type(state["enabled"])!=bool:
+            raise ValueError("Invalid stored firewall state")
+        cls.rule_list(state["rules"],LIMIT)
+
+    def legacy(self):
+        try:state=self.read_json(self.path)
+        except FileNotFoundError:state={"enabled":False,"rules":[]}
+        self.state_shape(state)
+        return state
+
+    def write_journal(self,before,after):
+        journal={"schema":1,"before":before,"after":after}
+        if len(json.dumps(journal).encode("ascii"))>POLICY_FILE_LIMIT:raise ValueError("Firewall draft journal too large")
+        self.atomic(self.journal,journal)
+
+    def read(self):
+        state=self.legacy()
+        # Unpublished prototype images kept disabled rows inline. Accept them
+        # on upgrade, then migrate before the policy starts.
+        inline=bool(disabled_drafts(state))
+        try:saved=self.read_json(self.journal,private=True)
+        except FileNotFoundError:return state,[],inline
+        if not isinstance(saved,dict) or set(saved)!={"schema","before","after"} or type(saved["schema"])!=int or saved["schema"]!=1:
+            raise ValueError("Invalid firewall draft journal")
+        after,before=saved["after"],saved["before"]
+        snapshots=[after]+([before] if before is not None else [])
+        for snap in snapshots:
+            if not isinstance(snap,dict) or set(snap)!={"state","archive"}:
+                raise ValueError("Invalid firewall draft snapshot")
+            self.state_shape(snap["state"])
+            self.rule_list(snap["archive"],ARCHIVE_LIMIT,archive=True)
+        if not inline:
+            for snap in snapshots:
+                if legacy_policy(snap["state"])==state:return snap["state"],snap["archive"],False
+        # v0.1.29 edited the projection, or we recovered from a staged
+        # generation that cannot be matched. Preserve drafts only. The newest
+        # retained version of each draft wins, and none is activated.
+        drafts={}
+        for snap in snapshots:
+            for r in disabled_drafts(snap["state"])+snap["archive"]:
+                drafts.setdefault(r["id"],r)
+        for r in disabled_drafts(state):drafts.pop(r["id"],None)
+        state,archive=restore_drafts(state,drafts.values())
+        return state,archive,inline
+
+    def write(self,previous,old_archive,state,archive):
+        before=self.legacy()
+        projected=legacy_policy(state)
+        if before!=legacy_policy(previous) and before!=previous:
+            raise ValueError("Saved firewall policy changed; restart the policy worker")
+        if self.journal.exists() or disabled_drafts(previous) or disabled_drafts(state) or old_archive or archive:
+            current={"state":state,"archive":archive}
+            old={"state":previous,"archive":old_archive} if before!=projected else None
+            self.write_journal(old,current)
+            if before!=projected:
+                # The previous generation remains usable if the worker dies
+                # or a write fails between the two files.
+                self.atomic(self.path,projected)
+                try:self.write_journal(None,current)
+                except OSError:pass # Both generations are already sufficient.
+        elif before!=projected:
+            self.atomic(self.path,projected)
+
 class Firewall:
     def __init__(self,engine,atomic,backend=None,nat=None,wan=None):
         self.engine=engine;self.atomic=atomic;self.backend=backend or Nft()
@@ -102,8 +229,13 @@ class Firewall:
         self.nat=nat;self.nat_counts={}
         self.path=engine.persistent/"firewall.json"
         self.objects=PolicyObjects(engine.persistent/"policy-objects.json",atomic)
-        self.saved=json.loads(self.path.read_text()) if self.path.exists() else {"enabled":False,"rules":[]}
+        self.storage=PolicyStorage(self.path,atomic)
         self.active=False;self.last=0;self.message="Forwarding disabled";self.counts={}
+        self.archive=[];self.inline=False;self.storage_error=None
+        try:self.saved,self.archive,self.inline=self.storage.read()
+        except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+            self.saved={"enabled":False,"rules":[]}
+            self.storage_error="Invalid firewall storage: "+str(exc)[:120]
     def interfaces(self):
         return {name:p["config"] for name,p in self.engine.state["committed"].items() if self.engine.desired.get(name)==p["config"]}
     def validate(self,state):
@@ -120,7 +252,7 @@ class Firewall:
             lookup=interfaces if state["enabled"] and r.get("enabled",True) else {a:r["source"],b:r["destination"]}
             plain={k:v for k,v in r.items() if k not in ("objects","enabled")}
             if {**normalize(req,lookup),"id":id}!=plain:raise ValueError("Rule or interface identity changed")
-            if "objects" in r:self.objects.verify_rule(r)
+            if "objects" in r:self.objects.verify_rule(r,require_match=r.get("enabled",True))
         if state["enabled"]:
             if self.wan:self.wan.health()
             if self.engine.state["pending"] or not self.engine.backend.management_ready():raise ValueError("Management not ready or interface trial active")
@@ -163,6 +295,13 @@ class Firewall:
         self.last=time.monotonic()
     def boot(self):
         try:
+            if self.storage_error:raise ValueError(self.storage_error)
+            if self.inline:
+                # Only for the unpublished ISO candidate's interim schema.
+                self.stop()
+                self.validate(self.saved)
+                self.storage.write(self.saved,self.archive,self.saved,self.archive)
+                self.inline=False
             self.apply(self.saved)
             self.message="Policy active" if self.active else "Default deny; forwarding disabled"
         except Exception as exc:
@@ -178,8 +317,16 @@ class Firewall:
             if self.nat:self.nat_counts=self.backend.counters("cnat_")
         except Exception as exc:
             self.stop();self.message="Firewall stopped: "+str(exc)[:160]
+    def persist(self,state,archive):
+        if self.storage_error:raise ValueError(self.storage_error)
+        self.storage.write(self.saved,self.archive,state,archive)
+        self.saved=state;self.archive=archive
+
     def change(self,req):
         op=req.get("action")
+        if self.storage_error:
+            if req=={"action":"fw-disable"}:self.stop()
+            raise ValueError(self.storage_error)
         new=json.loads(json.dumps(self.saved))
         if op in ("fw-enable","fw-disable","fw-retry"):
             if set(req)!={"action"}:raise ValueError("Invalid request")
@@ -227,25 +374,30 @@ class Firewall:
         else:raise ValueError("Unknown policy operation")
         # A disable action must work even when stored identities no longer match.
         if op=="fw-disable":
-            self.stop();self.atomic(self.path,new);self.saved=new
+            self.stop();self.persist(new,self.archive)
             self.message="Forwarding disabled";return
+        new,archive=restore_drafts(new,self.archive)
         self.validate(new)
         if self.nat and new["enabled"]:self.nat.validate(new)
         if op in ("fw-clone","fw-edit","fw-rule-enable","fw-rule-disable") and enabled_rules(new["rules"])==enabled_rules(self.saved["rules"]):
             # Editing a disabled draft must not interrupt forwarding or reset
             # counters for unrelated runtime rules.
-            self.atomic(self.path,new);self.saved=new
+            self.persist(new,archive)
             self.message="Policy saved; runtime unchanged"
             return
         old=self.saved
         try:
-            self.apply(new);self.atomic(self.path,new)
+            self.apply(new);self.persist(new,archive)
         except Exception:
             self.stop()
-            try:self.apply(old)
+            try:
+                # Only resume the previous policy when the old projection
+                # is still durable (or this was the inline prototype).
+                on_disk=self.storage.legacy()
+                if on_disk in (legacy_policy(old),old):self.apply(old)
+                else:self.message="Policy disk state changed; restart the policy worker"
             except Exception:self.stop()
             raise
-        self.saved=new
         self.message="Policy active" if self.active else "Policy saved; forwarding disabled"
     def append_zone_rules(self,req,zones):
         if self.saved["enabled"] or self.active or self.engine.state["pending"]:raise ValueError("Disable forwarding and finish interface trials first")
@@ -254,7 +406,7 @@ class Firewall:
         if len(new["rules"])+len(rules)>LIMIT:raise ValueError("Zone expansion exceeds firewall rule limit")
         new["rules"].extend({**r,"id":secrets.token_hex(6)} for r in rules)
         self.validate(new)
-        self.atomic(self.path,new);self.saved=new
+        self.persist(new,self.archive)
         self.message=f"Saved {len(rules)} explicit interface rules; review before enabling"
     def append_object_rules(self,req):
         if self.saved["enabled"] or self.active or self.engine.state["pending"]:raise ValueError("Disable forwarding and finish interface trials first")
@@ -262,15 +414,19 @@ class Firewall:
         new=json.loads(json.dumps(self.saved))
         new["rules"].extend({**r,"id":secrets.token_hex(6)} for r in rules)
         self.validate(new)
-        self.atomic(self.path,new);self.saved=new
+        self.persist(new,self.archive)
         self.message=f"Saved {len(rules)} explicit object rules; review before enabling"
     def change_object(self,req):
         if self.saved["enabled"] or self.active or self.engine.state["pending"]:raise ValueError("Disable forwarding and finish interface trials first")
-        self.objects.change(req,self.saved["rules"])
+        if self.storage_error:raise ValueError(self.storage_error)
+        self.objects.change(req,self.saved["rules"]+self.archive)
     def depends(self,name):
         return any(r[k]["name"]==name for r in self.saved["rules"] for k in ("source","destination"))
     def status(self):
-        return {**self.saved,"active":self.active,"message":self.message,"counters":self.counts,"objects":self.objects.saved}
+        msg=self.message
+        if self.archive:
+            msg+=f"; archived disabled drafts: {len(self.archive)} (restored when rule space and IDs permit)"
+        return {**self.saved,"active":self.active,"message":msg,"counters":self.counts,"objects":self.objects.saved}
 
 
 def compile_dynamic(c):
@@ -447,10 +603,10 @@ class PolicyObjects:
         a,b=map(ip.IPv4Address,v.split("-"))
         return [str(n) for n in ip.summarize_address_range(a,b)]
 
-    def verify_rule(self,r):
+    def verify_rule(self,r,require_match=True):
         refs=r["objects"]
-        if not isinstance(refs,dict) or set(refs)!={"src","dst","service"}:raise ValueError("Invalid object references")
-        if r["src"] not in self.resolve(refs["src"]) or r["dst"] not in self.resolve(refs["dst"]) or (r["protocol"],r["port"]) not in self.resolve(refs["service"],True):raise ValueError("Object rule no longer matches")
+        if not isinstance(refs,dict) or set(refs)!={"src","dst","service"} or any(not isinstance(x,str) or not ZONE_NAME.fullmatch(x) for x in refs.values()):raise ValueError("Invalid object references")
+        if require_match and (r["src"] not in self.resolve(refs["src"]) or r["dst"] not in self.resolve(refs["dst"]) or (r["protocol"],r["port"]) not in self.resolve(refs["service"],True)):raise ValueError("Object rule no longer matches")
 
     def expand(self,req,interfaces,remaining):
         if set(req)!={"action","source","destination","src","dst","service","verdict","log"} or req["action"]!="object-rule-add":raise ValueError("Invalid object rule")
