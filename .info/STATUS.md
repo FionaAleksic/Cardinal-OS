@@ -98,3 +98,6 @@ User confirmed v0.1.11-dev web login and SSH. Added firmware management for sign
 
 ## v0.1.13-dev
 Configuration file manager implemented for USG FLEX 200 text archives. Full semantic conversion and actual network activation are not implemented. Original private config excluded from Git. Signed application update from v0.1.12-dev; installed systems need one-time config-storage-setup for persistent storage. Hyper-V tests pending.
+
+## v0.1.14-dev
+Partial Zyxel parser and central draft model with editable IPv4 addresses and TCP/UDP/IP protocol services. Unsupported commands preserved, no runtime apply. Signed compatible application update from v0.1.13-dev. Practical tests pending.

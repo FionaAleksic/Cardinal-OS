@@ -264,7 +264,7 @@ def config_panel(csrf):
     detail=""
     if index["draft"] in index["files"]:
         r=index["files"][index["draft"]]
-        detail='<section class="panel"><h2>Selected draft — not active</h2><p>'+e(r["name"])+'</p><table><tbody>'+''.join(f'<tr><td>{e(k)}</td><td>{v}</td></tr>' for k,v in r["counts"].items())+'</tbody></table><p>Counts describe recognized syntax, not implemented services. All original commands are preserved without execution.</p></section>'
+        detail='<section class="panel"><h2>Selected draft — not active</h2><p>'+e(r["name"])+'</p><table><tbody>'+''.join(f'<tr><td>{e(k)}</td><td>{v}</td></tr>' for k,v in r["counts"].items())+'</tbody></table><p>Counts describe recognized syntax, not implemented services. All original commands are preserved without execution. <a href="/api/v1/config/draft">Structured configuration and dependency warnings (JSON)</a>.</p></section>'
     live="boot=live" in Path("/proc/cmdline").read_text().split() if Path("/proc/cmdline").is_file() else False
     mode=("Live storage — lost at reboot" if live else "Persistent device storage") if root==Path("/var/lib/cardinal-config") else "Temporary storage — lost on web service restart. Run cardinal-management config-storage-setup as root for persistence on installed systems."
     return ('<section class="panel"><h2>Configuration File</h2><p>'+e(mode)+'</p><p>USG FLEX 200 .conf archive. Contains sensitive data: restrict access. Header and file integrity checked; full vendor syntax and semantics are not validated. No imported settings are applied to Linux or Zyxel.</p><table><thead><tr><th>File Name</th><th>Firmware</th><th>Size (bytes)</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="5">No configuration files</td></tr>')+'</tbody></table></section>'
@@ -285,6 +285,207 @@ def configure_storage():
     subprocess.run(["systemctl","daemon-reload"],check=True)
     subprocess.run(["systemctl","restart","cardinal-web.service"],check=True)
     print("Persistent configuration storage enabled. Upload files after this restart.")
+
+
+# Schema 1: a lossless vendor source plus a structured, non-executable projection.
+# Only allowlisted fields are projected. Credentials and unsupported lines stay opaque.
+DRAFT_KINDS=("address","address6","address-group","service","service-group","zone","port","interface","vlan","ppp","trunk","dhcp","route","policy-route","nat","firewall","firewall6","hostname","domainname")
+DRAFT_HEADERS=(
+ ("address-group",r"object-group address (\S+)"),
+ ("service-group",r"object-group service (\S+)"),
+ ("address6",r"address6-object (\S+)(?: (.*))?"),
+ ("address",r"address-object (\S+)(?: (.*))?"),
+ ("service",r"service-object (\S+)(?: (.*))?"),
+ ("zone",r"zone (\S+)"),
+ ("port",r"interface-name (\S+) (\S+)"),
+ ("trunk",r"interface-group (\S+)"),
+ ("interface",r"interface (\S+)"),
+ ("dhcp",r"ip dhcp pool (\S+)"),
+ ("route",r"ip route (\d\S*) (.*)"),
+ ("policy-route",r"policy (\d+)"),
+ ("nat",r"ip virtual-server (\S+)(?: (.*))?"),
+ ("firewall",r"secure-policy (\d+|default-rule)(?: (.*))?"),
+ ("firewall6",r"secure-policy6 (\d+|default-rule)(?: (.*))?"),
+ ("hostname",r"hostname (\S+)"),
+ ("domainname",r"domainname (\S+)"),
+)
+DRAFT_FIELDS={
+ "address-group":("address-object","object-group","description"),
+ "service-group":("service-object","object-group","description"),
+ "zone":("interface","crypto","sslvpn"),
+ "interface":("ip address","ip gateway","ip dhcp-pool","type","mtu","shutdown","description","port","vlan-id","account"),
+ "vlan":("ip address","ip gateway","ip dhcp-pool","type","mtu","shutdown","description","port","vlan-id"),
+ "ppp":("shutdown","account","type","description"),
+ "trunk":("interface","algorithm","loadbalancing-index"),
+ "dhcp":("network","default-router","first-dns-server","second-dns-server","third-dns-server","starting-address","lease","host","hardware-address","client-name"),
+ "policy-route":("description","source","destination","service","next-hop","snat","tunnel","dscp","deactivate"),
+ "firewall":("name","description","from","to","sourceip","destinationip","service","action","no activate","activate","log","cf-profile","user"),
+ "firewall6":("name","description","from","to","sourceip","destinationip","service","action","no activate","activate","log","user"),
+}
+DRAFT_PAGES={
+ ("Network","Interface","Port"):("port",),
+ ("Network","Interface","Ethernet"):("interface","dhcp"),
+ ("Network","Interface","VLAN"):("vlan",),
+ ("Network","Interface","PPP"):("ppp",),
+ ("Network","Interface","Trunk"):("trunk",),
+ ("Network","Routing","Static Route"):("route",),
+ ("Network","Routing","Policy Route"):("policy-route",),
+ ("Network","NAT","NAT"):("nat",),
+ ("Object","Address/Geo IP","Address"):("address","address6"),
+ ("Object","Address/Geo IP","Address Group"):("address-group",),
+ ("Object","Service","Service"):("service",),
+ ("Object","Service","Service Group"):("service-group",),
+ ("Object","Zone","Zone"):("zone",),
+ ("Security Policy","Policy Control","Policy"):("firewall","firewall6"),
+ ("System","Host Name","Host Name"):("hostname","domainname"),
+}
+def draft_model(raw):
+    meta=inspect_config(raw)
+    records=[]; current=None; unknown=0
+    for i,line_raw in enumerate(raw.splitlines()):
+        line=line_raw.decode("utf-8-sig" if i==0 else "utf-8").rstrip()
+        if not line.strip() or line.lstrip().startswith("!"):
+            if line.lstrip().startswith("!"): current=None
+            continue
+        if line[0].isspace():
+            if current is None: unknown+=1;continue
+            val=line.strip()
+            for field in sorted(DRAFT_FIELDS.get(current["kind"],()),key=len,reverse=True):
+                if val==field or val.startswith(field+" "):
+                    current["fields"].setdefault(field,[]).append(val[len(field):].strip())
+                    break
+            else: unknown+=1
+            continue
+        current=None
+        for kind,pattern in DRAFT_HEADERS:
+            m=re.fullmatch(pattern,line)
+            if not m: continue
+            name=m.group(1)
+            if kind=="interface":
+                if name.startswith("vlan"): kind="vlan"
+                elif name.endswith("_ppp"): kind="ppp"
+            value=m.group(2) if len(m.groups())>1 else ""
+            current={"kind":kind,"name":name,"value":value or "","line":i+1,"fields":{}}
+            records.append(current)
+            if len(records)>10000: raise ValueError("Too many structured declarations")
+            break
+        else: unknown+=1
+    model={"schema":1,"state":"draft-only","source_sha256":meta["sha256"],"model":meta["model"],"firmware":meta["firmware"],"records":records,"opaque_lines":unknown}
+    model["warnings"]=draft_dependencies(records)
+    return model
+
+def draft_dependencies(records):
+    # Report unresolved local references; firmware built-ins may satisfy them.
+    names={k:set() for k in DRAFT_KINDS}
+    for r in records: names[r["kind"]].add(r["name"])
+    addr=names["address"]|names["address6"]|names["address-group"]|{"any"}
+    svc=names["service"]|names["service-group"]|{"any"}
+    zones=names["zone"]|{"any","ALL","ZyWALL"}
+    ifaces=names["interface"]|names["vlan"]|names["ppp"]|{r["value"] for r in records if r["kind"]=="port"}
+    warnings=[]; seen=set()
+    for r in records:
+        k=r["kind"]; f=r["fields"]; key=(k,r["name"])
+        if key in seen: warnings.append({"line":r["line"],"field":"name","reference":r["name"],"reason":"duplicate declaration"})
+        seen.add(key)
+        checks=[]
+        if k=="address-group": checks=[("address-object",addr),("object-group",names["address-group"])]
+        elif k=="service-group": checks=[("service-object",svc),("object-group",names["service-group"])]
+        elif k in ("firewall","firewall6"): checks=[("sourceip",addr),("destinationip",addr),("service",svc),("from",zones),("to",zones)]
+        elif k=="policy-route": checks=[("source",addr),("destination",addr),("service",svc)]
+        elif k in ("interface","vlan"): checks=[("ip dhcp-pool",names["dhcp"]),("port",ifaces)]
+        elif k=="zone": checks=[("interface",ifaces)]
+        if k=="address" and r["value"].split()[:1] in (["interface-ip"],["interface-subnet"]):
+            parts=r["value"].split()
+            if len(parts)==2 and parts[1] not in ifaces:
+                warnings.append({"line":r["line"],"field":"interface","reference":parts[1],"reason":"not declared locally; may be built-in"})
+        for field,allowed in checks:
+            for v in f.get(field,[]):
+                if v and v not in allowed:
+                    warnings.append({"line":r["line"],"field":field,"reference":v,"reason":"not declared locally; may be built-in"})
+    return warnings
+
+def draft_current(root):
+    index=config_index(root)
+    id=index.get("draft")
+    if not id: return None
+    record,raw=config_item(root,index,id)
+    model=draft_model(raw)
+    model.update({"id":id,"filename":record["name"]})
+    return model
+
+def draft_value(kind,value):
+    # Only existing address/service declarations can be edited. No new commands,
+    # renaming, control characters, secrets, or unsupported grammar.
+    if len(value)>255 or not value.isascii() or not re.fullmatch(r"[A-Za-z0-9_.:/ -]+",value):
+        raise ValueError("Invalid object value")
+    p=value.split()
+    if kind=="address":
+        if len(p)==1:
+            v=p[0]
+            if "-" in v:
+                a,b=v.split("-",1)
+                if ipaddress.IPv4Address(a)>ipaddress.IPv4Address(b): raise ValueError("Reversed range")
+            elif "/" in v: ipaddress.IPv4Network(v,strict=True)
+            else: ipaddress.IPv4Address(v)
+        elif len(p)==2 and p[0]=="fqdn":
+            if not re.fullmatch(r"(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.?",p[1]): raise ValueError("Invalid FQDN")
+        else: raise ValueError("Unsupported address type")
+    elif kind=="service":
+        if len(p) in (3,4) and p[0] in ("tcp","udp") and p[1]==("eq" if len(p)==3 else "range"):
+            if not all(x.isdecimal() and 1<=int(x)<=65535 for x in p[2:]) or int(p[2])>int(p[-1]):
+                raise ValueError("Invalid port")
+        elif len(p)==2 and p[0]=="protocol" and p[1].isdecimal() and 0<=int(p[1])<=255: pass
+        else: raise ValueError("Unsupported service type")
+    else: raise ValueError("Unsupported edit")
+    return " ".join(p)
+
+def draft_edit(root,id,line,value):
+    index=config_index(root)
+    if index.get("draft")!=id: raise ValueError("Draft changed; reload")
+    record,raw=config_item(root,index,id)
+    model=draft_model(raw)
+    obj=next((x for x in model["records"] if x["line"]==line),None)
+    if not obj or obj["kind"] not in ("address","service"): raise ValueError("Object not editable")
+    # Refuse editing unknown original syntax, ambiguous duplicate names or dependent-interface objects.
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,63}",obj["name"]): raise ValueError("Unsupported object name")
+    draft_value(obj["kind"],obj["value"])
+    if sum(r["kind"]==obj["kind"] and r["name"]==obj["name"] for r in model["records"])!=1:
+        raise ValueError("Ambiguous declaration")
+    value=draft_value(obj["kind"],value)
+    lines=raw.splitlines(keepends=True)
+    original=lines[line-1]
+    ending=b"\r\n" if original.endswith(b"\r\n") else b"\n" if original.endswith(b"\n") else b"\r" if original.endswith(b"\r") else b""
+    prefix=("address-object" if obj["kind"]=="address" else "service-object")+" "+obj["name"]+" "
+    lines[line-1]=(prefix+value).encode("utf-8")+ending
+    changed=b"".join(lines)
+    name="revision-"+secrets.token_hex(4)+".conf"
+    new=config_save(root,index,name,changed)
+    # Original remains in archive and may be reselected for rollback.
+    index["draft"]=new
+    config_write_index(root,index)
+    return new
+
+def draft_panel(kinds,csrf):
+    e=lambda v:html.escape(str(v),quote=True)
+    try: model=draft_current(config_store())
+    except (OSError,ValueError,TypeError,KeyError):
+        return '<section class="panel"><h2>Imported configuration</h2><p>Draft unavailable.</p></section>'
+    if model is None:
+        return '<section class="panel"><h2>Imported configuration</h2><p>No draft selected. <a href="'+e(CONFIG_PAGE)+'">Import a configuration file</a> first.</p></section>'
+    from collections import Counter
+    counts=Counter((r["kind"],r["name"]) for r in model["records"])
+    rows=[]
+    for r in model["records"]:
+        if r["kind"] not in kinds: continue
+        fields="; ".join(k+": "+", ".join(v) for k,v in r["fields"].items())
+        edit=""
+        try:
+            draft_value(r["kind"],r["value"])
+            if counts[(r["kind"],r["name"])]==1 and re.fullmatch(r"[A-Za-z0-9_.-]{1,63}",r["name"]):
+                edit=f'<form method="post" action="/config/edit"><input type="hidden" name="csrf" value="{e(csrf)}"><input type="hidden" name="id" value="{e(model["id"])}"><input type="hidden" name="line" value="{r["line"]}"><input aria-label="Object value" name="value" maxlength="255" required value="{e(r["value"])}"><button type="submit">Save revision</button></form>'
+        except ValueError: pass
+        rows.append(f'<tr><td>{e(r["kind"])}</td><td>{e(r["name"])}</td><td>{e(r["value"])}</td><td>{e(fields)}</td><td>{edit}</td></tr>')
+    return ('<section class="panel"><h2>Imported configuration — DRAFT ONLY</h2><p>'+e(model["filename"])+'</p><p>No changes are applied to the device. Edits create a new archived revision; unsupported source lines remain intact.</p><p><a href="'+e(CONFIG_PAGE)+'">Configuration files</a> · <a href="/api/v1/config/draft">Structured JSON</a> · <a href="/config/download?id='+e(model["id"])+'">Export current draft (.conf)</a></p><table><thead><tr><th>Type</th><th>Name</th><th>Value</th><th>Properties</th><th>Edit</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="5">No matching declarations</td></tr>')+'</tbody></table><p>Dependency warnings: '+str(len(model["warnings"]))+' (not a complete vendor validation). See JSON for details.</p></section>')
 
 class Handler(BaseHTTPRequestHandler):
     def allowed(self):
@@ -334,6 +535,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control","no-store")
             self.send_header("X-Content-Type-Options","nosniff")
             self.end_headers();self.wfile.write(raw);return
+        if profile=="bastion-f200" and self.path=="/api/v1/config/draft":
+            try: model=draft_current(config_store())
+            except (OSError,ValueError,TypeError,KeyError): return self.respond(503,"Draft unavailable")
+            return self.respond(200,json.dumps(model or {"schema":1,"state":"no-draft"}),kind="application/json")
         if self.path=="/api/v1/status":
             return self.respond(200,json.dumps({"schema":1,"version":args[0],"profile":profile,"hostname":args[1],"management_ip":args[2],"interface":args[3],"uptime_seconds":uptime,"read_only":True}),kind="application/json")
         if profile=="bastion-f200":
@@ -349,11 +554,15 @@ class Handler(BaseHTTPRequestHandler):
             data=data.replace("<!--CARDINAL_FIRMWARE-->",update_panel(args[0],session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_CONFIG-->" in data:
             data=data.replace("<!--CARDINAL_CONFIG-->",config_panel(session[1]),1)
+        if profile=="bastion-f200" and "<!--CARDINAL_DRAFT-->" in data:
+            # Resolve only known configuration routes; never trust a marker from input.
+            s,g,p,t=_variant.route(self.path)
+            data=data.replace("<!--CARDINAL_DRAFT-->",draft_panel(DRAFT_PAGES.get((g,p,t),()),session[1]),1)
         return self.respond(200,data)
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
@@ -454,6 +663,14 @@ class Handler(BaseHTTPRequestHandler):
                 csrf=parts["csrf"].get_payload(decode=True)
                 payload=parts["package"].get_payload(decode=True)
                 fields={"name":parts["package"].get_filename() or ""}
+            elif op=="edit":
+                if self.headers.get_content_type()!="application/x-www-form-urlencoded": raise ValueError()
+                vals=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=4)
+                if set(vals)!={"csrf","id","line","value"} or any(len(v)!=1 for v in vals.values()): raise ValueError()
+                if not hmac.compare_digest(vals["csrf"][0].encode(),session[1].encode()): return self.respond(403,"Invalid session")
+                if not re.fullmatch(r"[0-9]{1,7}",vals["line"][0]): raise ValueError()
+                draft_edit(config_store(),vals["id"][0],int(vals["line"][0]),vals["value"][0])
+                return self.respond(303,location=CONFIG_PAGE)
             else:
                 if self.headers.get_content_type()!="application/x-www-form-urlencoded": raise ValueError()
                 vals=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=2)

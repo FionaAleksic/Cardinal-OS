@@ -93,3 +93,7 @@
 ## BASTION F 200 v0.1.13-dev
 - Zyxel-format configuration archive, upload/download, backup, restore as draft, delete, category summary. Byte-preserving import/export; no network activation.
 - Persistent storage in ISO, optional local migration after signed CUP update from v0.1.12-dev.
+
+## BASTION F 200 v0.1.14-dev
+- Structured ZLD draft projection, authenticated JSON API, per-tab imported configuration views and local dependency warnings.
+- Validated existing address/service value edits as separate .conf revisions; unchanged source lines preserved; draft rollback by selecting earlier file. No network activation.

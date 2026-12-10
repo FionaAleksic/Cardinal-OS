@@ -135,6 +135,24 @@ class HTTPSIntegrationTest(unittest.TestCase):
                         self.assertEqual(req("POST","/config/select",{"csrf":"bad","id":item},session)[0],403)
                         self.assertEqual(req("POST","/config/select",{"csrf":stored[1],"id":item},session)[0],303)
                         self.assertEqual(web.config_index(root)["draft"],item)
+                        self.assertEqual(req("GET","/api/v1/config/draft")[0],303)
+                        code,h,b=req("GET","/api/v1/config/draft",cookie=session)
+                        self.assertEqual(code,200)
+                        draft=json.loads(b)
+                        self.assertEqual(draft["state"],"draft-only")
+                        obj=next(r for r in draft["records"] if r["kind"]=="address")
+                        fields={"csrf":"bad","id":item,"line":str(obj["line"]),"value":"192.0.2.9"}
+                        self.assertEqual(req("POST","/config/edit",fields,session)[0],403)
+                        fields["csrf"]=stored[1]
+                        self.assertEqual(req("POST","/config/edit",fields,session,"https://wrong.example")[0],403)
+                        self.assertEqual(req("POST","/config/edit",fields,session)[0],303)
+                        new=web.config_index(root)["draft"]
+                        self.assertNotEqual(item,new)
+                        code,h,b=req("GET","/config/download?id="+new,cookie=session)
+                        self.assertEqual(code,200)
+                        self.assertEqual(b.encode(),SAMPLE.replace(b"address-object TEST 192.0.2.2",b"address-object TEST 192.0.2.9"))
+                        self.assertEqual(req("POST","/config/edit",fields,session)[0],400)
+
                     code,h,b=req("GET","/",cookie=session)
                     self.assertEqual(code,200)
                     csrf=re.search(r'name="csrf" value="([^"]+)"',b).group(1)
