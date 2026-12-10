@@ -94,7 +94,12 @@ try:
             else:assert res.returncode==0 and res.stdout.strip()==expected,(res.stdout,res.stderr)
         finally:
             proc.terminate();proc.wait(timeout=5)
+    # The preceding zone test intentionally leaves forwarding disabled.
+    # Initialize NAT independently: install policy, open the gate, then forward.
+    n.forward(False)
     n.install([allow_out,allow_in],compile_nat([out,inbound]));n.refresh(indices)
+    n.forward(True)
+    assert Path("/proc/sys/net/ipv4/ip_forward").read_text().strip()=="1"
     exchange(1,0,"198.51.100.2",8080,"198.51.100.1")
     exchange(0,1,"198.51.100.1",8443,"198.51.100.2")
     n.install([allow_out],compile_nat([out,{**inbound,"external":8444}]));n.refresh(indices)
