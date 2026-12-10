@@ -63,9 +63,10 @@ jobs:
             # Validate the actual Debian 13 Kea parser; do not start a DHCP server.
             printf "#!/bin/sh\nexit 101\n" > /usr/sbin/policy-rc.d
             chmod 755 /usr/sbin/policy-rc.d
-            apt-get install -y --no-install-recommends kea-dhcp4-server iproute2
+            apt-get install -y --no-install-recommends kea-dhcp4-server iproute2 nftables iputils-ping
             python3 /src/tests/verify_kea.py
             unshare --net python3 /src/tests/verify_routing.py
+            unshare --net python3 /src/tests/verify_firewall.py
             bash /src/build/iso-builder/build.sh
           ' 2>&1 | tee build/output/ci-build.log
       - name: Verify development image and boot catalog

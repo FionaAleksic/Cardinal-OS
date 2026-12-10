@@ -192,6 +192,15 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             net.assert_not_called()
                             self.assertEqual(req("POST","/network/route-add",route,session)[0],303)
                             net.assert_called_once_with({"action":"route-add","name":"eth1","destination":"198.51.100.0/24","gateway":"192.0.2.254","metric":100})
+                            net.reset_mock()
+                            fw={"csrf":"bad","source":"eth1","destination":"eth2","src":"192.0.2.0/24","dst":"198.51.100.0/24","protocol":"icmp","port":"","verdict":"allow","log":"yes"}
+                            self.assertEqual(req("POST","/network/fw-add",fw,session)[0],403)
+                            fw["csrf"]=stored[1]
+                            self.assertEqual(req("POST","/network/fw-add",fw,session,"https://wrong.example")[0],403)
+                            net.assert_not_called()
+                            self.assertEqual(req("POST","/network/fw-add",fw,session)[0],303)
+                            net.assert_called_once_with({"action":"fw-add","source":"eth1","destination":"eth2","src":"192.0.2.0/24","dst":"198.51.100.0/24","protocol":"icmp","port":"","verdict":"allow","log":True})
+
 
 
 

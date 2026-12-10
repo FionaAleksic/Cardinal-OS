@@ -722,7 +722,7 @@ def network_panel(csrf):
             parentopts="".join(f'<option value="{e(c["name"]+"|"+c["mac"])}">{e(c["name"])}</option>' for c in parents)
             action+='<h3>Add 802.1Q VLAN</h3>'+form("vlan",'<label>Parent <select name="nic">'+parentopts+'</select></label><label>VLAN ID <input name="vid" type="number" min="1" max="4094" required></label><label>Role <select name="role"><option>LAN</option><option>WAN</option><option>DMZ</option><option>OPT</option></select></label><label>IPv4/prefix <input name="address" placeholder="198.51.100.1/24" maxlength="32" required></label><label>MTU <input name="mtu" type="number" min="1280" max="9000" value="1500" required></label>',"Apply VLAN trial (90 seconds)")
         if any(n not in managed for n in saved):action+=form("retry","","Retry saved interfaces")
-    return '<section class="panel"><h2>Runtime Interface Management</h2><p>'+e(state["message"])+'</p><p><a href="'+e(NETWORK_PAGE)+'">Refresh runtime status</a></p><p>Confirmed settings are restored at boot on installed systems; live storage is volatile. Port numbers are saved by MAC; NIC name and MAC must match at boot. Roles are labels only. DHCP and restricted device-originated routes are separate services; firewall and forwarding remain disabled. Management NIC cannot be changed here.</p><table><thead><tr><th>Port</th><th>NIC</th><th>MAC</th><th>Role</th><th>Link</th><th>Address</th><th>MTU</th><th>Action</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="8">Inventory unavailable</td></tr>')+'</tbody></table>'+action+'</section>'
+    return '<section class="panel"><h2>Runtime Interface Management</h2><p>'+e(state["message"])+'</p><p><a href="'+e(NETWORK_PAGE)+'">Refresh runtime status</a></p><p>Confirmed settings are restored at boot on installed systems; live storage is volatile. Port numbers are saved by MAC; NIC name and MAC must match at boot. Roles are labels only. DHCP, routing and security policy are separate services. Management NIC cannot be changed here.</p><table><thead><tr><th>Port</th><th>NIC</th><th>MAC</th><th>Role</th><th>Link</th><th>Address</th><th>MTU</th><th>Action</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="8">Inventory unavailable</td></tr>')+'</tbody></table>'+action+'</section>'
 
 
 DHCP_STATE=Path("/run/cardinal-interface/dhcp-status.json")
@@ -789,7 +789,7 @@ def routing_panel(csrf):
         status="Active" if dst in s["active"] else s["errors"].get(dst,"Inactive")
         remove=form("remove",f'<input type="hidden" name="destination" value="{e(dst)}">',"Remove")
         rows.append(f'<tr><td>{e(dst)}</td><td>{e(r["gateway"])}</td><td>{e(r["identity"]["name"])}</td><td>{e(r["metric"])}</td><td>{e(status)}</td><td>{remove}</td></tr>')
-    out='<section class="panel"><h2>Static Route Management (IPv4)</h2><p>'+e(s["message"])+'</p><p>Routes affect device-originated traffic only; forwarding is not enabled. Existing routes and management networks are protected. Default route requires a confirmed WAN, uses fallback metric 42700, and never replaces an existing default.</p><a href="'+e(ROUTING_PAGE)+'">Refresh</a><table><thead><tr><th>Destination</th><th>Gateway</th><th>Interface</th><th>Metric</th><th>Status</th><th>Action</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="6">No saved static routes</td></tr>')+'</tbody></table>'
+    out='<section class="panel"><h2>Static Route Management (IPv4)</h2><p>'+e(s["message"])+'</p><p>Routes are used by the kernel; forwarding is independently controlled under Security Policy. Existing routes and management networks are protected. Default route requires a confirmed WAN, uses fallback metric 42700, and never replaces an existing default.</p><a href="'+e(ROUTING_PAGE)+'">Refresh</a><table><thead><tr><th>Destination</th><th>Gateway</th><th>Interface</th><th>Metric</th><th>Status</th><th>Action</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="6">No saved static routes</td></tr>')+'</tbody></table>'
     if not n["pending"]:
         opts="".join(f'<option value="{e(c["name"])}">{e(c["name"]+" / "+c["role"]+" / "+c["address"])}</option>' for c in n["committed"])
         if opts:
@@ -801,6 +801,39 @@ def routing_panel(csrf):
     out+='</section><section class="panel"><h2>Kernel IPv4 Routing Table</h2><p>Observed routes from all tables; maximum 512 rows.</p><table><thead><tr><th>Destination</th><th>Gateway</th><th>Device</th><th>Metric</th><th>Protocol</th><th>Table</th></tr></thead><tbody>'
     out+="".join('<tr>'+''.join('<td>'+e(r.get(k,default))+'</td>' for k,default in (("dst","default"),("gateway","-"),("dev","-"),("metric",0),("protocol","-"),("table","main")))+'</tr>' for r in s["observed"])
     return out+'</tbody></table></section>'
+
+
+FIREWALL_PAGE="/ui?section=Configuration&group=Security+Policy&page=Policy+Control&tab=Policy"
+FIREWALL_STATE=Path("/run/cardinal-interface/firewall-status.json")
+def firewall_panel(csrf):
+    e=lambda v:html.escape(str(v),quote=True)
+    try:
+        s=json.loads(FIREWALL_STATE.read_text())
+        if not 0<=time.time()-s["updated"]<20:raise ValueError("Stale status")
+        n=network_state()
+    except (OSError,ValueError,TypeError,KeyError):
+        return '<section class="panel"><h2>Security Policy</h2><p>Firewall worker unavailable.</p></section>'
+    token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
+    def form(op,content,label):
+        return f'<form method="post" action="/network/fw-{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
+    rows=[]
+    for i,r in enumerate(s["rules"],1):
+        field=f'<input type="hidden" name="id" value="{e(r["id"])}">'
+        c=s["counters"].get(r["id"],{})
+        actions=form("remove",field,"Remove")
+        if i>1:actions+=form("up",field,"Move up")
+        if i<len(s["rules"]):actions+=form("down",field,"Move down")
+        vals=[i,r["source"]["role"]+" / "+r["source"]["name"],r["destination"]["role"]+" / "+r["destination"]["name"],r["src"],r["dst"],r["protocol"]+" "+r["port"],r["verdict"],"Yes" if r["log"] else "No",c.get("packets","-")]
+        rows.append("<tr>"+''.join("<td>"+e(v)+"</td>" for v in vals)+"<td>"+actions+"</td></tr>")
+    out='<section class="panel"><h2>IPv4 Security Policy — Forwarding</h2><p>'+e(s["message"])+'</p><p>Forwarding: '+("Active" if s["active"] else "Disabled")+'; saved intent: '+("Enabled" if s["enabled"] else "Disabled")+'. Default deny. Established/related return traffic for allowed interface pairs precedes user rules. Existing sessions can survive edits. Local input/output, IPv6 and NAT are not managed here. Use only in an isolated lab.</p><p><a href="'+e(FIREWALL_PAGE)+'">Refresh counters</a> · Counters reset on policy reload; logs are rate limited in kernel journal.</p>'
+    out+=form("disable" if s["active"] or s["enabled"] else "enable","","Disable forwarding" if s["active"] or s["enabled"] else "Enable IPv4 forwarding")
+    if s["enabled"] and not s["active"]:out+=form("retry","","Retry saved policy")
+    out+='<table><thead><tr><th>#</th><th>From zone / port</th><th>To zone / port</th><th>Source CIDR</th><th>Destination CIDR</th><th>Service</th><th>Action</th><th>Log</th><th>Packets</th><th>Actions</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="10">No rules; default deny</td></tr>')+'</tbody></table>'
+    options="".join(f'<option value="{e(c["name"])}">{e(c["role"]+" / "+c["name"])}</option>' for c in n["committed"])
+    if len(n["committed"])>=2 and not n["pending"]:
+        out+='<h3>Add rule</h3>'+form("add",'<label>From <select name="source">'+options+'</select></label><label>To <select name="destination">'+options+'</select></label><label>Source IPv4 CIDR <input name="src" value="0.0.0.0/0" required></label><label>Destination IPv4 CIDR <input name="dst" value="0.0.0.0/0" required></label><label>Protocol <select name="protocol"><option>any</option><option>tcp</option><option>udp</option><option>icmp</option></select></label><label>Destination port/range (TCP/UDP only) <input name="port"></label><label>Action <select name="verdict"><option>deny</option><option>allow</option><option>reject</option></select></label><label>Log <select name="log"><option>no</option><option>yes</option></select></label>',"Add rule")
+    else:out+='<p>Confirm two separate data interfaces before creating a rule.</p>'
+    return out+'</section>'
 
 class Handler(BaseHTTPRequestHandler):
     def allowed(self):
@@ -873,6 +906,8 @@ class Handler(BaseHTTPRequestHandler):
             data=data.replace("<!--CARDINAL_DHCP-->",dhcp_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_DHCP_MONITOR-->" in data:
             data=data.replace("<!--CARDINAL_DHCP_MONITOR-->",dhcp_panel(session[1],True),1)
+        if profile=="bastion-f200" and "<!--CARDINAL_FIREWALL-->" in data:
+            data=data.replace("<!--CARDINAL_FIREWALL-->",firewall_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_ROUTING-->" in data:
             data=data.replace("<!--CARDINAL_ROUTING-->",routing_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_NETWORK-->" in data:
@@ -885,7 +920,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
@@ -1031,8 +1066,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<size<=4096:raise ValueError("Invalid request size")
             raw=self.rfile.read(size)
             if len(raw)!=size:raise ValueError("Incomplete request")
-            vals=parse_qs(raw.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=6)
-            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else set())
+            vals=parse_qs(raw.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=9)
+            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"source","destination","src","dst","protocol","port","verdict","log"} if op=="fw-add" else {"id"} if op in ("fw-remove","fw-up","fw-down") else set())
             if set(vals)!=expected or any(len(v)!=1 for v in vals.values()):raise ValueError("Invalid request fields")
             f={k:v[0] for k,v in vals.items()}
             if not hmac.compare_digest(f["csrf"].encode(),session[1].encode()):return self.respond(403,"Invalid session")
@@ -1049,11 +1084,15 @@ class Handler(BaseHTTPRequestHandler):
                 if op=="dhcp-reserve":req["address"]=f["address"]
             elif op=="route-add":req.update(name=f["name"],destination=f["destination"],gateway=f["gateway"],metric=int(f["metric"]))
             elif op=="route-remove":req["destination"]=f["destination"]
+            elif op=="fw-add":
+                if f["log"] not in ("yes","no"):raise ValueError("Invalid logging option")
+                req.update({k:f[k] for k in ("source","destination","src","dst","protocol","port","verdict")},log=f["log"]=="yes")
+            elif op in ("fw-remove","fw-up","fw-down"):req["id"]=f["id"]
             network_request(req)
         except (ValueError,TypeError,KeyError,UnicodeError) as exc:
             return self.respond(400,'<p>'+html.escape(str(exc))+'</p><a href="'+html.escape(NETWORK_PAGE,quote=True)+'">Return to Ethernet</a>')
         except OSError:return self.respond(503,"Network worker unavailable")
-        return self.respond(303,location=ROUTING_PAGE if op.startswith("route-") else NETWORK_PAGE)
+        return self.respond(303,location=FIREWALL_PAGE if op.startswith("fw-") else ROUTING_PAGE if op.startswith("route-") else NETWORK_PAGE)
 
     def log_message(self,fmt,*args): pass
 

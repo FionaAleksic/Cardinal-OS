@@ -119,3 +119,6 @@ CUP v2 baseline implemented; v0.1.18 workflow #24 failed after ISO creation due 
 
 ## v0.1.20-dev
 Restricted static host routes implemented, 138 local tests passed. v0.1.19 workflow #25 succeeded. Signed system CUP from 0.1.19-dev; CI real iproute2 test pending, actual Hyper-V update/rollback and WAN DHCP pending. No IP forwarding.
+
+## v0.1.21-dev
+IPv4 transit firewall implemented; 146 local tests passed. v0.1.20 workflow #27 succeeded. Signed CUP v2 from v0.1.20-dev. Actual nftables CI and Hyper-V update/packet tests pending. No INPUT/OUTPUT firewall, IPv6, NAT or automatic Zyxel rule import.

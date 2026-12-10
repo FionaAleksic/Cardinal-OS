@@ -321,7 +321,9 @@ def main():
     sys.path.insert(0,"/usr/local/lib/cardinal")
     from cardinal_dhcp import DHCP
     from cardinal_routing import Routing,LinuxRoutes
+    from cardinal_firewall import Firewall,Nft
     import signal
+    Nft().forward(False)
     engine=Engine(ROOT,Linux(),persistent=PERSIST)
     # Management DHCP may settle shortly after the bootstrap unit exits.
     if engine.desired and not engine.state["pending"]:
@@ -334,7 +336,8 @@ def main():
     except Exception:engine.message="Pending recovery failed; local console required"
     dhcp=DHCP(engine,atomic)
     dhcp.boot()
-    routing=Routing(engine,atomic,LinuxRoutes(command))
+    firewall=Firewall(engine,atomic)
+    routing=Routing(engine,atomic,LinuxRoutes(command),forwarding_allowed=lambda:firewall.active)
     stopping=False
     def stop_signal(*_):
         nonlocal stopping
@@ -343,12 +346,15 @@ def main():
     signal.signal(signal.SIGINT,stop_signal)
     try:
         routing.boot()
-        serve(engine,dhcp,routing,grp,lambda:stopping)
+        firewall.boot()
+        serve(engine,dhcp,routing,firewall,grp,lambda:stopping)
     finally:
-        routing.stop()
-        dhcp.runner.stop()
+        try:firewall.stop()
+        finally:
+            routing.stop()
+            dhcp.runner.stop()
 
-def serve(engine,dhcp,routing,grp,stopping):
+def serve(engine,dhcp,routing,firewall,grp,stopping):
     path=ROOT/"control.sock";path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as server:
         server.bind(str(path));os.chown(path,0,grp.getgrnam("cardinal-web").gr_gid);path.chmod(0o660)
@@ -356,11 +362,13 @@ def serve(engine,dhcp,routing,grp,stopping):
         while not stopping():
             try:engine.tick()
             except Exception:engine.message="Automatic rollback failed; local console required"
+            firewall.tick()
             dhcp.tick()
             routing.tick()
             engine.publish()
             atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
             atomic(ROOT/"routing-status.json",{"updated":time.time(),**routing.status()},0o644)
+            atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status()},0o644)
             try:conn,_=server.accept()
             except socket.timeout:continue
             with conn:
@@ -372,13 +380,19 @@ def serve(engine,dhcp,routing,grp,stopping):
                     if not isinstance(req,dict):raise ValueError("Invalid request")
                     if Path("/run/cardinal-update/network-maintenance").exists():raise ValueError("Firmware maintenance in progress")
                     op=req.get("action")
-                    if isinstance(op,str) and op.startswith("dhcp-"):
+                    if isinstance(op,str) and op.startswith("fw-"):
+                        firewall.change(req)
+                        reply={"ok":True,"message":firewall.message}
+                    elif firewall.active:
+                        raise ValueError("Disable forwarding before changing network services")
+                    elif isinstance(op,str) and op.startswith("dhcp-"):
                         dhcp.change(req)
                         reply={"ok":True,"message":dhcp.message}
                     elif isinstance(op,str) and op.startswith("route-"):
                         routing.change(req)
                         reply={"ok":True,"message":routing.message}
                     else:
+                        if op=="release" and firewall.depends(req.get("name")):raise ValueError("Remove dependent firewall rules before releasing interface")
                         if op=="release" and routing.depends(req.get("name")):raise ValueError("Remove dependent routes before releasing interface")
                         if op=="release" and req.get("name") in dhcp.pools:raise ValueError("Remove DHCP pool before releasing interface")
                         engine.act(req)
@@ -386,11 +400,13 @@ def serve(engine,dhcp,routing,grp,stopping):
                 except (ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError) as exc:
                     reply={"ok":False,"message":str(exc)[:240]}
                     engine.message=reply["message"]
+                firewall.tick()
                 dhcp.tick()
                 routing.tick()
                 engine.publish()
                 atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
                 atomic(ROOT/"routing-status.json",{"updated":time.time(),**routing.status()},0o644)
+                atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status()},0o644)
                 try:conn.sendall(json.dumps(reply).encode()+b"\n")
                 except OSError:pass
 

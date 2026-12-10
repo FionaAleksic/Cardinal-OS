@@ -123,3 +123,7 @@
 - Persistent restricted IPv4 host static routes and WAN fallback gateway, route monitor, dependency protection and owned-route cleanup.
 - First signed CUP v2 system package from 0.1.19-dev. Add Linux namespace routing smoke test and CUP checksum to release manifest.
 - Forwarding, WAN DHCP and firewall remain disabled/unimplemented.
+
+## BASTION F 200 v0.1.21-dev
+- Ordered IPv4 transit security policy with nftables, default deny, allow/drop/reject, stateful return traffic, CIDR and TCP/UDP/ICMP rules, logging/counters and explicit forwarding enable.
+- Interface dependency checks, expiring kernel gate, persistent policy, signed system CUP from 0.1.20-dev and isolated nftables CI packet test.

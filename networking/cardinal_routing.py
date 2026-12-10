@@ -51,12 +51,12 @@ class LinuxRoutes:
     def remove(self,r):self.command("ip","-4","route","del",*self.args(r))
 
 class Routing:
-    def __init__(self,engine,atomic,backend):
-        self.engine=engine;self.atomic=atomic;self.backend=backend
+    def __init__(self,engine,atomic,backend,forwarding_allowed=lambda:False):
+        self.engine=engine;self.atomic=atomic;self.backend=backend;self.forwarding_allowed=forwarding_allowed
         self.path=engine.persistent/"routes.json"
         self.saved=json.loads(self.path.read_text()) if self.path.exists() else {}
         if not isinstance(self.saved,dict) or len(self.saved)>LIMIT:raise ValueError("Invalid route storage")
-        self.message="Routing ready; IPv4 forwarding remains disabled"
+        self.message="Routing ready; forwarding controlled separately"
         self.last=0;self.active=[];self.errors={}
         self.observed=[];self.observed_at=0
     def interface(self,r):
@@ -70,7 +70,7 @@ class Routing:
             raise ValueError("Invalid stored route")
     def check(self,r,rows,allow_owned):
         self.interface(r)
-        if not self.backend.forwarding_off():raise ValueError("Disable IPv4 forwarding before using this preview")
+        if not self.backend.forwarding_off() and not self.forwarding_allowed():raise ValueError("Disable IPv4 forwarding before using this preview")
         net=ip.IPv4Network(r["destination"])
         for x in rows:
             other=ip.IPv4Network(dest(x))

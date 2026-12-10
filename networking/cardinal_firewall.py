@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Explicit IPv4 transit policy; independent of imported vendor drafts."""
+import ipaddress as ip
+import json
+import re
+import secrets
+import subprocess
+import time
+from pathlib import Path
+
+TABLE="cardinal_forward"
+LIMIT=32
+ID=re.compile(r"[0-9a-f]{12}\Z")
+NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\Z")
+FORWARD=Path("/proc/sys/net/ipv4/ip_forward")
+
+def normalize(req,interfaces):
+    if set(req)!={"action","source","destination","src","dst","protocol","port","verdict","log"} or req["action"]!="fw-add":
+        raise ValueError("Invalid rule fields")
+    a,b=req["source"],req["destination"]
+    if not isinstance(a,str) or not isinstance(b,str) or a==b or a not in interfaces or b not in interfaces:
+        raise ValueError("Select two distinct confirmed interfaces")
+    if not NAME.fullmatch(a) or not NAME.fullmatch(b):raise ValueError("Invalid interface")
+    nets=[]
+    for k in ("src","dst"):
+        if not isinstance(req[k],str) or "/" not in req[k]:raise ValueError("IPv4 CIDR required")
+        nets.append(str(ip.IPv4Network(req[k],strict=True)))
+    proto=req["protocol"];port=req["port"]
+    if proto not in ("any","tcp","udp","icmp") or not isinstance(port,str):raise ValueError("Invalid service")
+    if proto in ("tcp","udp"):
+        if not re.fullmatch(r"[0-9]{1,5}(?:-[0-9]{1,5})?",port):raise ValueError("TCP/UDP destination port required")
+        p=[int(x) for x in port.split("-")]
+        if not 1<=p[0]<=p[-1]<=65535:raise ValueError("Invalid port range")
+        port="-".join(str(x) for x in p)
+    elif port:raise ValueError("No port for this protocol")
+    if req["verdict"] not in ("allow","deny","reject") or type(req["log"])!=bool:raise ValueError("Invalid action")
+    return {"source":interfaces[a].copy(),"destination":interfaces[b].copy(),"src":nets[0],"dst":nets[1],"protocol":proto,"port":port,"verdict":req["verdict"],"log":req["log"]}
+
+def compile_rules(rules):
+    lines=[f"destroy table ip {TABLE}",f"table ip {TABLE} {{",
+           " set alive { type iface_index; flags timeout; timeout 12s; }",
+           " chain transit { type filter hook forward priority -10; policy drop;",
+           " ct state invalid,untracked counter drop",
+           " meta iif != @alive counter drop",
+           " meta oif != @alive counter drop"]
+    pairs=set()
+    for r in rules:
+        if r["verdict"]=="allow":
+            a,b=r["source"]["name"],r["destination"]["name"]
+            if not NAME.fullmatch(a) or not NAME.fullmatch(b):raise ValueError("Invalid pair")
+            pairs.update(((a,b),(b,a)))
+    for a,b in sorted(pairs):
+        lines.append(f'iifname "{a}" oifname "{b}" ct state established,related counter accept')
+    for r in rules:
+        a,b=r["source"]["name"],r["destination"]["name"]
+        if not NAME.fullmatch(a) or not NAME.fullmatch(b) or not ID.fullmatch(r["id"]):raise ValueError("Invalid rule identity")
+        expr=f'iifname "{a}" oifname "{b}" ip saddr {r["src"]} ip daddr {r["dst"]}'
+        if r["protocol"] in ("tcp","udp"):expr+=f' {r["protocol"]} dport {r["port"]}'
+        elif r["protocol"]=="icmp":expr+=" ip protocol icmp"
+        expr+=" counter"
+        if r["log"]:
+            # A separate limited log rule must not rate-limit the actual verdict.
+            lines.append(expr.removesuffix(" counter")+f' limit rate 5/second burst 10 packets log prefix "CARDINAL {r["id"]} "')
+        verdict={"allow":"accept","deny":"drop","reject":"reject with icmp type admin-prohibited"}[r["verdict"]]
+        lines.append(expr+f' {verdict} comment "cfw_{r["id"]}"')
+    lines+=[" counter drop"," }","}"]
+    return "\n".join(lines)+"\n"
+
+class Nft:
+    def script(self,text,check=False):
+        subprocess.run(["nft",*(["-c"] if check else []),"-f","-"],input=text,text=True,check=True,timeout=8,capture_output=True)
+    def install(self,rules):
+        text=compile_rules(rules);self.script(text,True);self.script(text)
+    def refresh(self,indices):
+        if any(type(i)!=int or not 1<=i<=2147483647 for i in indices):raise ValueError("Invalid interface index")
+        text=f"flush set ip {TABLE} alive\n"
+        if indices:text+=f"add element ip {TABLE} alive {{ "+", ".join(f"{i} timeout 12s" for i in sorted(set(indices)))+" }\n"
+        self.script(text)
+    def forward(self,on):
+        value="1" if on else "0"
+        if FORWARD.read_text().strip()!=value:FORWARD.write_text(value+"\n")
+    def counters(self):
+        r=subprocess.run(["nft","-j","list","table","ip",TABLE],capture_output=True,text=True,check=True,timeout=4)
+        counts={}
+        for obj in json.loads(r.stdout)["nftables"]:
+            rule=obj.get("rule",{});comment=rule.get("comment","")
+            if comment.startswith("cfw_") and ID.fullmatch(comment[4:]):
+                for e in rule.get("expr",[]):
+                    if "counter" in e:counts[comment[4:]]=e["counter"]
+        return counts
+
+class Firewall:
+    def __init__(self,engine,atomic,backend=None):
+        self.engine=engine;self.atomic=atomic;self.backend=backend or Nft()
+        self.path=engine.persistent/"firewall.json"
+        self.saved=json.loads(self.path.read_text()) if self.path.exists() else {"enabled":False,"rules":[]}
+        self.active=False;self.last=0;self.message="Forwarding disabled";self.counts={}
+    def interfaces(self):
+        return {name:p["config"] for name,p in self.engine.state["committed"].items() if self.engine.desired.get(name)==p["config"]}
+    def validate(self,state):
+        if set(state)!={"enabled","rules"} or type(state["enabled"])!=bool or not isinstance(state["rules"],list) or len(state["rules"])>LIMIT:raise ValueError("Invalid policy")
+        interfaces=self.interfaces();ids=set();indices=[]
+        for r in state["rules"]:
+            id=r["id"]
+            if not isinstance(id,str) or not ID.fullmatch(id) or id in ids:raise ValueError("Duplicate or invalid rule ID")
+            ids.add(id)
+            a,b=r["source"]["name"],r["destination"]["name"]
+            req={"action":"fw-add","source":a,"destination":b,**{k:r[k] for k in ("src","dst","protocol","port","verdict","log")}}
+            lookup=interfaces if state["enabled"] else {a:r["source"],b:r["destination"]}
+            if {**normalize(req,lookup),"id":id}!=r:raise ValueError("Rule or interface identity changed")
+        if state["enabled"]:
+            if self.engine.state["pending"] or not self.engine.backend.management_ready():raise ValueError("Management not ready or interface trial active")
+            if not any(r["verdict"]=="allow" for r in state["rules"]):raise ValueError("Create at least one allow rule")
+            for name in sorted({r[k]["name"] for r in state["rules"] for k in ("source","destination")}):
+                c=interfaces[name];self.engine.verify(c)
+                link=self.engine.backend.identity(c)
+                if link.get("master") or len(link.get("addr_info",[]))!=1:raise ValueError("Policy interface must have one IPv4 address")
+                idx=link.get("ifindex")
+                if type(idx)!=int or idx<=0:raise ValueError("Interface index missing")
+                indices.append(idx)
+            if len(set(indices))!=len(indices):raise ValueError("Duplicate interface indices")
+        return indices
+    def stop(self):
+        self.active=False
+        try:self.backend.forward(False)
+        finally:
+            try:self.backend.refresh([])
+            except Exception:pass
+    def apply(self,state):
+        # Disable forwarding before replacing the table. The expiry gate also
+        # closes the dataplane if the worker dies while forwarding is enabled.
+        self.stop()
+        indices=self.validate(state)
+        self.backend.install(state["rules"])
+        self.counts={}
+        if state["enabled"]:
+            self.backend.refresh(indices)
+            self.backend.forward(True)
+            self.active=True
+        self.last=time.monotonic()
+    def boot(self):
+        try:
+            self.apply(self.saved)
+            self.message="Policy active" if self.active else "Default deny; forwarding disabled"
+        except Exception as exc:
+            self.stop();self.message="Firewall inactive: "+str(exc)[:160]
+    def tick(self):
+        if time.monotonic()-self.last<2:return
+        self.last=time.monotonic()
+        try:
+            if self.active:self.backend.refresh(self.validate(self.saved))
+            self.counts=self.backend.counters()
+        except Exception as exc:
+            self.stop();self.message="Firewall stopped: "+str(exc)[:160]
+    def change(self,req):
+        op=req.get("action")
+        new=json.loads(json.dumps(self.saved))
+        if op in ("fw-enable","fw-disable","fw-retry"):
+            if set(req)!={"action"}:raise ValueError("Invalid request")
+            if op!="fw-retry":new["enabled"]=op=="fw-enable"
+        elif op=="fw-add":
+            if len(new["rules"])>=LIMIT:raise ValueError("Rule limit reached")
+            new["rules"].append({**normalize(req,self.interfaces()),"id":secrets.token_hex(6)})
+        elif op in ("fw-remove","fw-up","fw-down"):
+            if set(req)!={"action","id"}:raise ValueError("Invalid rule request")
+            i=next((i for i,r in enumerate(new["rules"]) if r["id"]==req["id"]),None)
+            if i is None:raise ValueError("Unknown rule")
+            if op=="fw-remove":new["rules"].pop(i)
+            else:
+                j=i+(-1 if op=="fw-up" else 1)
+                if not 0<=j<len(new["rules"]):raise ValueError("Rule already at boundary")
+                new["rules"][i],new["rules"][j]=new["rules"][j],new["rules"][i]
+        else:raise ValueError("Unknown policy operation")
+        # A disable action must work even when stored identities no longer match.
+        if op=="fw-disable":
+            self.stop();self.atomic(self.path,new);self.saved=new
+            self.message="Forwarding disabled";return
+        self.validate(new)
+        old=self.saved
+        try:
+            self.apply(new);self.atomic(self.path,new)
+        except Exception:
+            self.stop()
+            try:self.apply(old)
+            except Exception:self.stop()
+            raise
+        self.saved=new
+        self.message="Policy active" if self.active else "Policy saved; forwarding disabled"
+    def depends(self,name):
+        return any(r[k]["name"]==name for r in self.saved["rules"] for k in ("source","destination"))
+    def status(self):
+        return {**self.saved,"active":self.active,"message":self.message,"counters":self.counts}
