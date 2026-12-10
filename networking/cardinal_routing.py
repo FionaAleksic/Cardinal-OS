@@ -223,7 +223,7 @@ class LinuxWAN:
         return r.get("action") in ("prohibit",8,"8")
     def route_matches(self,r,c,i):
         w=c["wan"];net=str(ip.IPv4Interface(w["address"]).network)
-        if r.get("dev")!=w["name"] or str(r.get("protocol"))!=PROTO or r.get("nexthops") or r.get("metric",0)!=0 or r.get("flags") or str(r.get("type","unicast")) not in ("unicast","1"):return False
+        if r.get("dev")!=w["name"] or str(r.get("protocol"))!=WAN_PROTO or r.get("nexthops") or r.get("metric",0)!=0 or r.get("flags") or str(r.get("type","unicast")) not in ("unicast","1"):return False
         if i==0:return r.get("dst")==net and not r.get("gateway") and str(r.get("scope")) in ("link","253")
         return r.get("dst","default") in ("default","0.0.0.0/0") and r.get("gateway")==c["gateway"]
     def route_specs(self,c):

@@ -57,3 +57,12 @@ class WANTest(unittest.TestCase):
         self.assertEqual(r.PROTO,"242")
         self.assertEqual(r.WAN_PROTO,"243")
         self.assertTrue(r.exact({"dst":"default","gateway":"198.51.100.254","dev":"eth2","metric":42700,"protocol":"242"},{"destination":"0.0.0.0/0","gateway":"198.51.100.254","identity":{"name":"eth2"},"metric":42700}))
+    def test_linux_wan_route_ownership(self):
+        c=r.normalize_wan(REQ,self.w.interfaces())
+        b=r.LinuxWAN(lambda *args:"[]")
+        connected={"dst":"198.51.100.0/24","dev":"eth2","table":"4223","protocol":"243","scope":"253","flags":[]}
+        default={"dst":"default","gateway":"198.51.100.254","dev":"eth2","table":"4223","protocol":243,"flags":[]}
+        for index,row in enumerate((connected,default)):
+            self.assertTrue(b.route_matches(row,c,index))
+            self.assertFalse(b.route_matches({**row,"protocol":"242"},c,index))
+            self.assertFalse(b.route_matches({**row,"dev":"eth0"},c,index))

@@ -33,7 +33,7 @@ jobs:
             elif [[ "$EVENT" == push && "$CREATED" != true && -n "$BEFORE" ]] &&
                  git cat-file -e "$BEFORE^{commit}" &&
                  git cat-file -e "$BEFORE:VERSION" &&
-                 ! git diff --quiet "$BEFORE" HEAD -- VERSION .github/workflows/foundation.yml; then
+                 ! git diff --quiet "$BEFORE" HEAD -- VERSION .github/workflows/foundation.yml networking/cardinal_routing.py; then
               eligible=true
             fi
           fi
