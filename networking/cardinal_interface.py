@@ -320,6 +320,8 @@ def main():
     import sys
     sys.path.insert(0,"/usr/local/lib/cardinal")
     from cardinal_dhcp import DHCP
+    from cardinal_routing import Routing,LinuxRoutes
+    import signal
     engine=Engine(ROOT,Linux(),persistent=PERSIST)
     # Management DHCP may settle shortly after the bootstrap unit exits.
     if engine.desired and not engine.state["pending"]:
@@ -332,16 +334,33 @@ def main():
     except Exception:engine.message="Pending recovery failed; local console required"
     dhcp=DHCP(engine,atomic)
     dhcp.boot()
+    routing=Routing(engine,atomic,LinuxRoutes(command))
+    stopping=False
+    def stop_signal(*_):
+        nonlocal stopping
+        stopping=True
+    signal.signal(signal.SIGTERM,stop_signal)
+    signal.signal(signal.SIGINT,stop_signal)
+    try:
+        routing.boot()
+        serve(engine,dhcp,routing,grp,lambda:stopping)
+    finally:
+        routing.stop()
+        dhcp.runner.stop()
+
+def serve(engine,dhcp,routing,grp,stopping):
     path=ROOT/"control.sock";path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as server:
         server.bind(str(path));os.chown(path,0,grp.getgrnam("cardinal-web").gr_gid);path.chmod(0o660)
         server.listen(4);server.settimeout(1)
-        while True:
+        while not stopping():
             try:engine.tick()
             except Exception:engine.message="Automatic rollback failed; local console required"
             dhcp.tick()
+            routing.tick()
             engine.publish()
             atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
+            atomic(ROOT/"routing-status.json",{"updated":time.time(),**routing.status()},0o644)
             try:conn,_=server.accept()
             except socket.timeout:continue
             with conn:
@@ -356,7 +375,11 @@ def main():
                     if isinstance(op,str) and op.startswith("dhcp-"):
                         dhcp.change(req)
                         reply={"ok":True,"message":dhcp.message}
+                    elif isinstance(op,str) and op.startswith("route-"):
+                        routing.change(req)
+                        reply={"ok":True,"message":routing.message}
                     else:
+                        if op=="release" and routing.depends(req.get("name")):raise ValueError("Remove dependent routes before releasing interface")
                         if op=="release" and req.get("name") in dhcp.pools:raise ValueError("Remove DHCP pool before releasing interface")
                         engine.act(req)
                         reply={"ok":True,"message":engine.message}
@@ -364,8 +387,10 @@ def main():
                     reply={"ok":False,"message":str(exc)[:240]}
                     engine.message=reply["message"]
                 dhcp.tick()
+                routing.tick()
                 engine.publish()
                 atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
+                atomic(ROOT/"routing-status.json",{"updated":time.time(),**routing.status()},0o644)
                 try:conn.sendall(json.dumps(reply).encode()+b"\n")
                 except OSError:pass
 

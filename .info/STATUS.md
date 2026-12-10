@@ -116,3 +116,6 @@ Kea DHCPv4 pool and reservation management implemented for isolated LAN/DMZ. No 
 
 ## v0.1.19-dev
 CUP v2 baseline implemented; v0.1.18 workflow #24 failed after ISO creation due to premature Kea mask verification. Corrected in this version. 128 local tests passed. Real Hyper-V update/rollback and DHCP tests pending. New ISO required for updater migration; future compatible signed system CUP packages can be built from this baseline.
+
+## v0.1.20-dev
+Restricted static host routes implemented, 138 local tests passed. v0.1.19 workflow #25 succeeded. Signed system CUP from 0.1.19-dev; CI real iproute2 test pending, actual Hyper-V update/rollback and WAN DHCP pending. No IP forwarding.

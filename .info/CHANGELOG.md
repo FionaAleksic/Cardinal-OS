@@ -118,3 +118,8 @@
 - CUP v2 signed system scope, restricted module and unit catalog, service maintenance gate, network health checks, multi-service rollback and boot recovery.
 - Fix v0.1.18 ISO verification ordering (Kea mask check after filesystem listing).
 - ISO-only baseline; no arbitrary migrations or Debian package/kernel changes.
+
+## BASTION F 200 v0.1.20-dev
+- Persistent restricted IPv4 host static routes and WAN fallback gateway, route monitor, dependency protection and owned-route cleanup.
+- First signed CUP v2 system package from 0.1.19-dev. Add Linux namespace routing smoke test and CUP checksum to release manifest.
+- Forwarding, WAN DHCP and firewall remain disabled/unimplemented.

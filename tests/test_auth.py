@@ -184,6 +184,15 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             net.assert_not_called()
                             self.assertEqual(req("POST","/network/dhcp-save",pool,session)[0],303)
                             net.assert_called_once_with({"action":"dhcp-save","name":"eth1","start":"192.0.2.100","end":"192.0.2.150","lease":3600,"dns":[]})
+                            net.reset_mock()
+                            route={"csrf":"bad","name":"eth1","destination":"198.51.100.0/24","gateway":"192.0.2.254","metric":"100"}
+                            self.assertEqual(req("POST","/network/route-add",route,session)[0],403)
+                            route["csrf"]=stored[1]
+                            self.assertEqual(req("POST","/network/route-add",route,session,"https://wrong.example")[0],403)
+                            net.assert_not_called()
+                            self.assertEqual(req("POST","/network/route-add",route,session)[0],303)
+                            net.assert_called_once_with({"action":"route-add","name":"eth1","destination":"198.51.100.0/24","gateway":"192.0.2.254","metric":100})
+
 
 
 

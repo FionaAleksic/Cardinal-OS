@@ -146,6 +146,11 @@ unsquashfs -cat "$squash" usr/local/bin/cardinal-update-worker | cmp - "$repo/ma
 unsquashfs -cat "$squash" usr/share/cardinal/update-public.pem | cmp - "$repo/updates/public.pem"
 unsquashfs -cat "$squash" usr/local/bin/cardinal-interface | cmp - "$repo/networking/cardinal_interface.py"
 unsquashfs -cat "$squash" usr/local/lib/cardinal/cardinal_dhcp.py | cmp - "$repo/networking/cardinal_dhcp.py"
+for component in cardinal_routing cardinal_firewall cardinal_nat cardinal_dns cardinal_bridge; do
+  if [[ -f "$repo/networking/$component.py" ]]; then
+    unsquashfs -cat "$squash" "usr/local/lib/cardinal/$component.py" | cmp - "$repo/networking/$component.py"
+  fi
+done
 for rel in etc/systemd/system/cardinal-interface.service etc/systemd/system/cardinal-update.service etc/systemd/system/cardinal-update-recovery.service etc/cardinal/sshd_config etc/systemd/system/cardinal-ssh.service etc/systemd/system/cardinal-network-bootstrap.service etc/default/grub.d/91-cardinal-theme.cfg etc/systemd/system/cardinal-web.service etc/systemd/system/cardinal-banner.service etc/systemd/system/cardinal-banner.timer etc/profile.d/91-cardinal-status.sh; do
   unsquashfs -cat "$squash" "$rel" | cmp - "config/includes.chroot/$rel"
 done

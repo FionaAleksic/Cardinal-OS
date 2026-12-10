@@ -63,8 +63,9 @@ jobs:
             # Validate the actual Debian 13 Kea parser; do not start a DHCP server.
             printf "#!/bin/sh\nexit 101\n" > /usr/sbin/policy-rc.d
             chmod 755 /usr/sbin/policy-rc.d
-            apt-get install -y --no-install-recommends kea-dhcp4-server
+            apt-get install -y --no-install-recommends kea-dhcp4-server iproute2
             python3 /src/tests/verify_kea.py
+            unshare --net python3 /src/tests/verify_routing.py
             bash /src/build/iso-builder/build.sh
           ' 2>&1 | tee build/output/ci-build.log
       - name: Verify development image and boot catalog
@@ -87,6 +88,7 @@ jobs:
             exit 0
           fi
           python3 build/iso-builder/build_update.py package --out "build/output/CARDINAL-OS-BASTION-F200-v$version.cup"
+          (cd build/output && sha256sum "CARDINAL-OS-BASTION-F200-v$version.cup" >> SHA256SUMS && sha256sum -c SHA256SUMS)
       - name: Upload development ISO
         uses: actions/upload-artifact@v4
         with:
