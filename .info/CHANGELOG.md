@@ -89,3 +89,7 @@
 ## BASTION F 200 v0.1.12-dev
 - Signed application update packages, version/profile checks, online discovery, local upload, rollback and interrupted-update recovery.
 - Root worker with fixed command protocol, authenticated CSRF-protected web controls; existing management configuration and credentials preserved.
+
+## BASTION F 200 v0.1.13-dev
+- Zyxel-format configuration archive, upload/download, backup, restore as draft, delete, category summary. Byte-preserving import/export; no network activation.
+- Persistent storage in ISO, optional local migration after signed CUP update from v0.1.12-dev.

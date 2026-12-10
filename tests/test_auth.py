@@ -67,7 +67,10 @@ class HTTPSIntegrationTest(unittest.TestCase):
             port=srv.server_port
             origin=f"https://127.0.0.1:{port}"
             thread=threading.Thread(target=srv.serve_forever,daemon=True)
-            with patch.object(web,"PORT",port),patch.object(web,"profile_name",return_value="foundation"),patch.object(web,"version_string",return_value="0.1.10-dev"),patch.object(web.Path,"read_text",return_value="123.0 0"):
+            original_read=Path.read_text
+            def read_runtime(path,*args,**kwargs):
+                return "123.0 0" if path==Path("/proc/uptime") else original_read(path,*args,**kwargs)
+            with patch.object(web,"PORT",port),patch.object(web,"profile_name",return_value="foundation"),patch.object(web,"version_string",return_value="0.1.10-dev"),patch.object(web.Path,"read_text",autospec=True,side_effect=read_runtime):
                 thread.start()
                 def req(method,path,form=None,cookie=None,source=origin):
                     h={}
@@ -108,6 +111,30 @@ class HTTPSIntegrationTest(unittest.TestCase):
                         self.assertEqual(req("POST","/update/check",{"csrf":stored[1]},session)[0],303)
                         update.assert_called_once_with(b"C",b"")
 
+                    with patch.object(web,"profile_name",return_value="bastion-f200"),patch.object(web,"config_store",return_value=root):
+                        from test_config_files import SAMPLE
+                        _,stored=srv.sessions.get(session)
+                        body=(b"--BOUND\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n"+stored[1].encode()+b"\r\n"
+                              b"--BOUND\r\nContent-Disposition: form-data; name=\"package\"; filename=\"startup.conf\"\r\n"
+                              b"Content-Type: application/octet-stream\r\n\r\n"+SAMPLE+b"\r\n--BOUND--\r\n")
+                        def upload(cookie,source):
+                            c=http.client.HTTPSConnection("127.0.0.1",port,context=ctx,timeout=5)
+                            try:
+                                c.request("POST","/config/upload",body=body,headers={"Cookie":cookie,"Origin":source,"Content-Type":"multipart/form-data; boundary=BOUND"})
+                                r=c.getresponse();r.read();return r.status
+                            finally: c.close()
+                        self.assertEqual(upload("",origin),403)
+                        self.assertEqual(upload(session,"https://wrong.example"),403)
+                        self.assertEqual(upload(session,origin),303)
+                        item=next(iter(web.config_index(root)["files"]))
+                        self.assertEqual(req("GET","/config/download?id="+item)[0],303)
+                        code,h,b=req("GET","/config/download?id="+item,cookie=session)
+                        self.assertEqual(code,200)
+                        self.assertEqual(b.encode(),SAMPLE)
+                        self.assertIn("attachment",h["Content-Disposition"])
+                        self.assertEqual(req("POST","/config/select",{"csrf":"bad","id":item},session)[0],403)
+                        self.assertEqual(req("POST","/config/select",{"csrf":stored[1],"id":item},session)[0],303)
+                        self.assertEqual(web.config_index(root)["draft"],item)
                     code,h,b=req("GET","/",cookie=session)
                     self.assertEqual(code,200)
                     csrf=re.search(r'name="csrf" value="([^"]+)"',b).group(1)

@@ -9,7 +9,7 @@ import hmac
 import secrets
 import ssl
 import tempfile
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 import sys
 if __package__:
     from . import cardinal_auth as auth, cardinal_login as login
@@ -135,6 +135,157 @@ def update_panel(version,csrf):
         '<section class="panel"><h2>Previous Application Version</h2><p>Restore last backed-up application files; settings are retained.</p>'
         +form("rollback","Rollback")+'</section>')
 
+
+# Configuration files are treated as inert data, never shell commands.
+CONFIG_PAGE="/ui?section=Maintenance&group=File+Manager&page=File+Manager&tab=Configuration+File"
+CONFIG_MAX=1024*1024
+CONFIG_LIMIT=32
+CONFIG_ID=re.compile(r"[0-9a-f]{24}\Z")
+CONFIG_NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\.conf\Z")
+CONFIG_CATEGORIES=(
+ ("Interface mappings",r"interface-name\s+"),
+ ("Interfaces",r"interface\s+"),
+ ("DHCP pools",r"ip dhcp pool\s+"),
+ ("IPv4 address objects",r"address-object\s+"),
+ ("IPv6 address objects",r"address6-object\s+"),
+ ("Address groups",r"object-group address\s+"),
+ ("Services",r"service-object\s+"),
+ ("Service groups",r"object-group service\s+"),
+ ("Zones",r"zone\s+"),
+ ("IPv4 firewall rules",r"secure-policy\s+\d+\s*$"),
+ ("IPv6 firewall rules",r"secure-policy6\s+\d+\s*$"),
+ ("NAT rules",r"ip virtual-server\s+"),
+ ("Static routes",r"ip route\s+\d"),
+ ("Policy routes",r"policy\s+\d+\s*$"),
+ ("VPN policies",r"(?:ikev2|isakmp|sslvpn) policy\s+|crypto map\s+"),
+ ("User declarations",r"username\s+\S+\s+(?:encrypted-password|user-type)\s+"),
+)
+def inspect_config(raw):
+    if not 0<len(raw)<=CONFIG_MAX: raise ValueError("Invalid configuration size")
+    text=raw.decode("utf-8-sig")
+    if any(ord(c)<32 and c not in "\r\n\t" for c in text) or "\x7f" in text:
+        raise ValueError("Invalid control character")
+    lines=text.splitlines()
+    model=next((x[8:].strip() for x in lines if x.startswith("! model:")),None)
+    firmware=next((x[19:].strip() for x in lines if x.startswith("! firmware version:")),None)
+    if model!="USG FLEX 200" or not firmware or len(firmware)>80:
+        raise ValueError("Expected USG FLEX 200 configuration header")
+    counts={n:sum(bool(re.match(pattern,x)) for x in lines) for n,pattern in CONFIG_CATEGORIES}
+    commands=sum(bool(x.strip()) and not x.lstrip().startswith("!") for x in lines)
+    if not commands: raise ValueError("Empty configuration")
+    return {"model":model,"firmware":firmware,"lines":len(lines),"commands":commands,
+            "counts":counts,"sha256":__import__("hashlib").sha256(raw).hexdigest(),
+            "bytes":len(raw),"state":"draft-only"}
+
+def config_store():
+    persistent=Path("/var/lib/cardinal-config")
+    if persistent.is_dir() and os.access(persistent,os.W_OK):
+        root=persistent
+    else:
+        root=Path("/run/cardinal-web/config-files")
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    return root
+
+def config_atomic(path,data):
+    fd,tmp=tempfile.mkstemp(prefix=".config-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"wb") as f:
+            f.write(data);f.flush();os.fsync(f.fileno())
+        os.chmod(tmp,0o600);os.replace(tmp,path)
+        if os.name!="nt":
+            d=os.open(path.parent,os.O_RDONLY)
+            try: os.fsync(d)
+            finally: os.close(d)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+
+def config_index(root):
+    p=root/"index.json"
+    try: result=json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError: return {"schema":1,"draft":None,"files":{}}
+    if result.get("schema")!=1 or not isinstance(result.get("files"),dict):
+        raise ValueError("Invalid config index")
+    return result
+
+def config_write_index(root,index):
+    config_atomic(root/"index.json",json.dumps(index,sort_keys=True).encode())
+
+def config_item(root,index,id):
+    if not CONFIG_ID.fullmatch(id) or id not in index["files"]:
+        raise ValueError("Unknown configuration")
+    record=index["files"][id]
+    raw=(root/(id+".conf")).read_bytes()
+    if inspect_config(raw)["sha256"]!=record["sha256"]: raise ValueError("Stored configuration checksum mismatch")
+    return record,raw
+
+def config_save(root,index,name,raw):
+    if not CONFIG_NAME.fullmatch(name): raise ValueError("Invalid filename")
+    record=inspect_config(raw)
+    if len(index["files"])>=CONFIG_LIMIT: raise ValueError("Configuration storage limit reached")
+    id=secrets.token_hex(12)
+    record.update({"name":name,"created":int(time.time())})
+    config_atomic(root/(id+".conf"),raw)
+    index["files"][id]=record
+    try: config_write_index(root,index)
+    except Exception:
+        (root/(id+".conf")).unlink(missing_ok=True)
+        raise
+    return id
+
+def config_action(root,op,fields,payload=b""):
+    index=config_index(root)
+    if op=="upload":
+        return config_save(root,index,fields["name"],payload)
+    id=fields.get("id","")
+    record,raw=config_item(root,index,id)
+    if op=="select":
+        index["draft"]=id
+        config_write_index(root,index)
+    elif op=="backup":
+        return config_save(root,index,"backup-"+record["name"][:65].removesuffix(".conf")+".conf",raw)
+    elif op=="delete":
+        if index["draft"]==id: raise ValueError("Selected draft cannot be deleted")
+        del index["files"][id];config_write_index(root,index)
+        (root/(id+".conf")).unlink(missing_ok=True)
+    else: raise ValueError("Unknown operation")
+
+def config_panel(csrf):
+    e=lambda v:html.escape(str(v),quote=True)
+    token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
+    try:
+        root=config_store();index=config_index(root)
+    except (OSError,ValueError):
+        return '<section class="panel"><h2>Configuration File</h2><p>Storage unavailable.</p></section>'
+    def action(op,label,id):
+        return f'<form method="post" action="/config/{op}">{token}<input type="hidden" name="id" value="{e(id)}"><button type="submit">{label}</button></form>'
+    rows=[]
+    for id,r in index["files"].items():
+        rows.append(f'<tr><td>{e(r["name"])}</td><td>{e(r["firmware"])}</td><td>{r["bytes"]}</td><td>{"Selected draft" if index["draft"]==id else "Stored"}</td><td><a href="/config/download?id={e(id)}">Download</a> '+action("select","Restore as draft",id)+action("backup","Backup",id)+(action("delete","Delete",id) if index["draft"]!=id else "")+'</td></tr>')
+    detail=""
+    if index["draft"] in index["files"]:
+        r=index["files"][index["draft"]]
+        detail='<section class="panel"><h2>Selected draft — not active</h2><p>'+e(r["name"])+'</p><table><tbody>'+''.join(f'<tr><td>{e(k)}</td><td>{v}</td></tr>' for k,v in r["counts"].items())+'</tbody></table><p>Counts describe recognized syntax, not implemented services. All original commands are preserved without execution.</p></section>'
+    live="boot=live" in Path("/proc/cmdline").read_text().split() if Path("/proc/cmdline").is_file() else False
+    mode=("Live storage — lost at reboot" if live else "Persistent device storage") if root==Path("/var/lib/cardinal-config") else "Temporary storage — lost on web service restart. Run cardinal-management config-storage-setup as root for persistence on installed systems."
+    return ('<section class="panel"><h2>Configuration File</h2><p>'+e(mode)+'</p><p>USG FLEX 200 .conf archive. Contains sensitive data: restrict access. Header and file integrity checked; full vendor syntax and semantics are not validated. No imported settings are applied to Linux or Zyxel.</p><table><thead><tr><th>File Name</th><th>Firmware</th><th>Size (bytes)</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="5">No configuration files</td></tr>')+'</tbody></table></section>'
+      '<section class="panel"><h2>Upload Configuration File</h2><form method="post" action="/config/upload" enctype="multipart/form-data">'+token+'<input type="file" name="package" accept=".conf" required><button type="submit">Upload</button></form><p>Maximum 1 MiB per file, 32 files. Download returns original bytes, including unsupported commands.</p></section>'+detail)
+
+def configure_storage():
+    # Optional one-time migration for systems updated with the older CUP engine.
+    # No imported configuration or password is involved.
+    if os.geteuid()!=0: raise ValueError("Root required")
+    if "boot=live" in Path("/proc/cmdline").read_text().split():
+        raise ValueError("Use the new ISO for live storage; live state is temporary")
+    if (Path("/run/cardinal-web/config-files")/"index.json").exists():
+        raise ValueError("Download existing temporary files before migration; delete or move them locally before restarting")
+    drop=Path("/etc/systemd/system/cardinal-web.service.d/30-config-storage.conf")
+    drop.parent.mkdir(parents=True,exist_ok=True)
+    config_atomic(drop,b"[Service]\nStateDirectory=cardinal-config\nStateDirectoryMode=0700\n")
+    os.chmod(drop,0o644)
+    subprocess.run(["systemctl","daemon-reload"],check=True)
+    subprocess.run(["systemctl","restart","cardinal-web.service"],check=True)
+    print("Persistent configuration storage enabled. Upload files after this restart.")
+
 class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         return ipaddress.IPv4Address(self.client_address[0]) in self.server.network and self.headers.get("Host")==f"{self.server.server_address[0]}:{PORT}"
@@ -168,6 +319,21 @@ class Handler(BaseHTTPRequestHandler):
         uptime=int(float(Path("/proc/uptime").read_text().split()[0]))
         args=(version_string(),platform.node(),self.server.server_address[0],self.server.interface,f"{uptime//3600}h {(uptime%3600)//60}m")
         profile=profile_name()
+        if profile=="bastion-f200" and urlsplit(self.path).path=="/config/download":
+            try:
+                q=parse_qs(urlsplit(self.path).query,strict_parsing=True,max_num_fields=1)
+                if set(q)!={"id"} or len(q["id"])!=1: raise ValueError()
+                root=config_store()
+                record,raw=config_item(root,config_index(root),q["id"][0])
+                if not CONFIG_NAME.fullmatch(record["name"]): raise ValueError()
+            except (OSError,ValueError,KeyError,TypeError): return self.respond(404,"Configuration unavailable")
+            self.send_response(200)
+            self.send_header("Content-Type","application/octet-stream")
+            self.send_header("Content-Disposition",'attachment; filename="'+record["name"]+'"')
+            self.send_header("Content-Length",str(len(raw)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.end_headers();self.wfile.write(raw);return
         if self.path=="/api/v1/status":
             return self.respond(200,json.dumps({"schema":1,"version":args[0],"profile":profile,"hostname":args[1],"management_ip":args[2],"interface":args[3],"uptime_seconds":uptime,"read_only":True}),kind="application/json")
         if profile=="bastion-f200":
@@ -181,14 +347,17 @@ class Handler(BaseHTTPRequestHandler):
         data=data.replace("</header>",logout+"</header>",1)
         if profile=="bastion-f200" and "<!--CARDINAL_FIRMWARE-->" in data:
             data=data.replace("<!--CARDINAL_FIRMWARE-->",update_panel(args[0],session[1]),1)
+        if profile=="bastion-f200" and "<!--CARDINAL_CONFIG-->" in data:
+            data=data.replace("<!--CARDINAL_CONFIG-->",config_panel(session[1]),1)
         return self.respond(200,data)
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
+        if self.path.startswith("/config/"): return self.do_config()
         if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
             return self.respond(400,"Invalid form")
         try:
@@ -258,6 +427,43 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,UnicodeError,TypeError,KeyError): return self.respond(400,"Invalid update request")
         except OSError: return self.respond(503,"Update worker busy or unavailable")
         return self.respond(303,location=UPDATE_PAGE)
+
+    def do_config(self):
+        _,session=self.server.sessions.get(self.headers.get("Cookie"))
+        if not session or profile_name()!="bastion-f200": return self.respond(403,"Forbidden")
+        if self.headers.get("Transfer-Encoding"): return self.respond(400,"Invalid form")
+        op=self.path.rsplit("/",1)[1]
+        try:
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<size<=(CONFIG_MAX+16384 if op=="upload" else 8192): raise ValueError()
+            raw=self.rfile.read(size)
+            if len(raw)!=size: raise ValueError()
+            payload=b""
+            if op=="upload":
+                if self.headers.get_content_type()!="multipart/form-data": raise ValueError()
+                ct=self.headers["Content-Type"]
+                if "\r" in ct or "\n" in ct: raise ValueError()
+                msg=BytesParser(policy=policy.default).parsebytes(b"Content-Type: "+ct.encode("ascii")+b"\r\nMIME-Version: 1.0\r\n\r\n"+raw)
+                if not msg.is_multipart() or msg.defects: raise ValueError()
+                parts={}
+                for part in msg.iter_parts():
+                    name=part.get_param("name",header="content-disposition")
+                    if name not in ("csrf","package") or name in parts or part.is_multipart(): raise ValueError()
+                    parts[name]=part
+                if set(parts)!={"csrf","package"}: raise ValueError()
+                csrf=parts["csrf"].get_payload(decode=True)
+                payload=parts["package"].get_payload(decode=True)
+                fields={"name":parts["package"].get_filename() or ""}
+            else:
+                if self.headers.get_content_type()!="application/x-www-form-urlencoded": raise ValueError()
+                vals=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=2)
+                if set(vals)!={"csrf","id"} or any(len(v)!=1 for v in vals.values()): raise ValueError()
+                csrf=vals["csrf"][0].encode();fields={"id":vals["id"][0]}
+            if not hmac.compare_digest(csrf,session[1].encode()): return self.respond(403,"Invalid session")
+            config_action(config_store(),op,fields,payload)
+        except (ValueError,UnicodeError,TypeError,KeyError): return self.respond(400,"Invalid configuration or request")
+        except OSError: return self.respond(503,"Configuration storage unavailable")
+        return self.respond(303,location=CONFIG_PAGE)
 
     def log_message(self,fmt,*args): pass
 
@@ -377,6 +583,9 @@ def initialize_auth(password=None):
     return True
 
 def main():
+    if sys.argv[1:]==['config-storage-setup']:
+        configure_storage()
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command",choices=["serve","setup","select","disable","interfaces","auth-setup","auth-install"])
     parser.add_argument("interface",nargs="?")
