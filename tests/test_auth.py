@@ -221,6 +221,15 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             net.assert_not_called()
                             self.assertEqual(req("POST","/network/wan-discover",{"csrf":stored[1]},session)[0],303)
                             net.assert_called_once_with({"action":"wan-discover"})
+                            net.reset_mock()
+                            dynamic={"csrf":"bad","nic":"eth2|02:00:00:00:00:02"}
+                            self.assertEqual(req("POST","/network/dynamic-save",dynamic,session)[0],403)
+                            dynamic["csrf"]=stored[1]
+                            self.assertEqual(req("POST","/network/dynamic-save",dynamic,session,"https://wrong.example")[0],403)
+                            net.assert_not_called()
+                            self.assertEqual(req("POST","/network/dynamic-save",dynamic,session)[0],303)
+                            net.assert_called_once_with({"action":"dynamic-save","name":"eth2","mac":"02:00:00:00:00:02"})
+
 
 
 

@@ -139,3 +139,7 @@
 ## BASTION F 200 v0.1.24-dev
 - Bounded WAN gateway ICMP check and read-only DHCP offer discovery, with offered IPv4, router, DNS and lease metadata. No automatic DHCP configuration.
 - Signed system CUP from 0.1.23-dev; isolated real DHCP offer test.
+
+## BASTION F 200 v0.1.25-dev
+- Active IPv4 DHCP WAN preview on one unused port: persistent name/MAC, validated lease address application, client renewal/rebind, expiry cleanup, reconnect and status.
+- Signed system CUP from 0.1.24-dev. No dynamic forwarding/NAT or default route activation yet.

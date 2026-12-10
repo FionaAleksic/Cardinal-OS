@@ -131,3 +131,6 @@ Static WAN policy routing implemented; 160 local tests passed. v0.1.22 workflow 
 
 ## v0.1.24-dev
 WAN diagnostics implemented; 168 local tests passed. v0.1.23 workflow #31 succeeded. Signed system CUP from v0.1.23-dev. Real Linux DHCP discovery CI pending, full dynamic WAN configuration, DNS resolver and Hyper-V testing pending.
+
+## v0.1.25-dev
+Dynamic DHCP WAN preview implemented; 174 local tests passed. v0.1.24 workflow #32 succeeded. Signed system CUP from 0.1.24-dev. Real Linux lease/renewal test pending; dynamic WAN forwarding and NAT not implemented.

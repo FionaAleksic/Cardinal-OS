@@ -411,3 +411,189 @@ class WANDiagnostics:
         except Exception as exc:self.stop("Diagnostic stopped: "+str(exc)[:120])
     def status(self):
         return {"running":self.proc is not None,"kind":self.kind,"result":self.result,"message":self.message,"identity":self.identity}
+
+
+# Active DHCP WAN preview on an otherwise unused physical NIC.
+# dhcpcd handles lease negotiation/renewal, but only CARDINAL applies addresses.
+LEASE_REASONS={"BOUND","RENEW","REBIND","REBOOT"}
+LOSS_REASONS={"EXPIRE","NAK","NOCARRIER","STOP","STOPPED","DEPARTED","FAIL","TIMEOUT"}
+LEASE_FIELDS=("new_ip_address","new_subnet_cidr","new_subnet_mask","new_routers","new_domain_name_servers","new_dhcp_lease_time","new_dhcp_server_identifier")
+HOOK="""#!/usr/bin/python3
+import json, os, sys, tempfile, time
+from pathlib import Path
+p=Path(__file__).with_name("lease-event.json")
+reason=os.environ.get("reason","")
+if reason in ("BOUND","RENEW","REBIND","REBOOT","EXPIRE","NAK","NOCARRIER","STOP","STOPPED","DEPARTED","FAIL","TIMEOUT"):
+    data={"reason":reason,"interface":os.environ.get("interface",""),"time":time.monotonic(),"fields":{k:os.environ[k] for k in ("new_ip_address","new_subnet_cidr","new_subnet_mask","new_routers","new_domain_name_servers","new_dhcp_lease_time","new_dhcp_server_identifier") if k in os.environ}}
+    fd,tmp=tempfile.mkstemp(dir=p.parent)
+    try:
+        with os.fdopen(fd,"w") as f:json.dump(data,f)
+        os.replace(tmp,p)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+"""
+
+def lease_event(event,name,now):
+    if not isinstance(event,dict) or set(event)!={"reason","interface","time","fields"} or event["interface"]!=name or type(event["time"]) not in (int,float) or not 0<=now-event["time"]<=60:raise ValueError("Invalid or stale DHCP event")
+    if event["reason"] in LOSS_REASONS:return None
+    if event["reason"] not in LEASE_REASONS:raise ValueError("Unknown DHCP event")
+    fields=event["fields"]
+    if not isinstance(fields,dict) or any(k not in LEASE_FIELDS or not isinstance(v,str) or "\n" in v or "\r" in v or len(v)>256 for k,v in fields.items()):raise ValueError("Invalid DHCP fields")
+    lease=parse_offer("\n".join(k+"="+v for k,v in fields.items()))
+    if lease["lease"] is None:raise ValueError("Lease lifetime required")
+    net=ip.IPv4Interface(lease["address"])
+    if not 8<=net.network.prefixlen<=30:raise ValueError("Unsupported DHCP prefix")
+    if any(not net.network.network_address<ip.IPv4Address(g)<net.network.broadcast_address or ip.IPv4Address(g)==net.ip for g in lease["routers"]):raise ValueError("Invalid offered gateway")
+    lease["expires"]=event["time"]+lease["lease"]
+    if lease["expires"]<=now:raise ValueError("Lease already expired")
+    return lease
+
+class DynamicLinux:
+    def __init__(self,engine,command):self.engine=engine;self.command=command
+    def identity(self,c,require_management=True):
+        if require_management and not self.engine.backend.management_ready():raise ValueError("Management unavailable")
+        if c["name"] in self.engine.desired or c["name"] in self.engine.state["committed"] or self.engine.state["pending"]:raise ValueError("Port is already managed or trial active")
+        link=self.engine.backend.identity(c)
+        if not self.engine.backend.physical(link):raise ValueError("Independent physical NIC required")
+        return link
+    def ipv6_path(self,c):return Path("/proc/sys/net/ipv6/conf")/c["name"]/"disable_ipv6"
+    def snapshot(self,c):
+        l=self.identity(c)
+        if "UP" in l.get("flags",[]) or l.get("addr_info") or any(r.get("dev")==c["name"] for r in self.engine.backend.routes()):raise ValueError("Select an unused, down, address-free NIC")
+        for service in ("NetworkManager.service","systemd-networkd.service","dhcpcd.service"):
+            if subprocess.run(["systemctl","is-active","--quiet",service],timeout=4).returncode not in (3,4):raise ValueError("Other network manager active")
+        if subprocess.run(["ifquery",c["name"]],capture_output=True,timeout=4).returncode!=1:raise ValueError("NIC already configured")
+        if any((x.get("link_index")==l.get("ifindex") or x.get("link")==c["name"]) and x.get("ifindex")!=l.get("ifindex") for x in self.engine.backend.links()):raise ValueError("Dependent link exists")
+        p=self.ipv6_path(c)
+        return {"ipv6":p.read_text().strip() if p.exists() else None}
+    def up(self,c):
+        self.identity(c)
+        p=self.ipv6_path(c)
+        if p.exists():p.write_text("1\n")
+        self.command("ip","link","set","dev",c["name"],"up")
+    def check(self,c,owned):
+        l=self.identity(c)
+        if "UP" not in l.get("flags",[]):raise ValueError("WAN link administratively down")
+        addresses=[f'{a["local"]}/{a["prefixlen"]}' for a in l.get("addr_info",[]) if a.get("family")=="inet"]
+        if len(addresses)!=len(l.get("addr_info",[])) or addresses!=([owned] if owned else []):raise ValueError("Unexpected WAN addresses")
+        if any(r.get("dev")==c["name"] and r.get("protocol")!="kernel" for r in self.engine.backend.routes()):raise ValueError("Unexpected WAN route")
+    def validate_address(self,c,address):
+        net=ip.IPv4Interface(address).network
+        for link in self.engine.backend.links():
+            if link.get("ifname")==c["name"]:continue
+            for a in link.get("addr_info",[]):
+                if a.get("family")=="inet" and net.overlaps(ip.IPv4Interface(f'{a["local"]}/{a["prefixlen"]}').network):raise ValueError("DHCP subnet overlaps existing interface")
+        for row in self.engine.backend.routes():
+            if row.get("dev")==c["name"] and row.get("protocol")=="kernel":continue
+            dst=row.get("dst","default")
+            if dst not in ("default","0.0.0.0/0") and net.overlaps(ip.IPv4Network(dst,strict=False)):raise ValueError("DHCP subnet overlaps existing route")
+    def replace(self,c,old,new):
+        self.check(c,old)
+        if new:self.validate_address(c,new)
+        if old!=new:
+            if old:self.command("ip","address","del",old,"dev",c["name"])
+            if new:self.command("ip","address","add",new,"dev",c["name"])
+        self.check(c,new)
+    def restore(self,c,snapshot,owned):
+        # Recovery may run after the device was downed externally, but never
+        # remove foreign addresses or routes.
+        l=self.identity(c,False)
+        addresses=[f'{a["local"]}/{a["prefixlen"]}' for a in l.get("addr_info",[]) if a.get("family")=="inet"]
+        if len(addresses)!=len(l.get("addr_info",[])) or any(a not in owned for a in addresses):raise ValueError("Foreign WAN address; local recovery required")
+        if any(r.get("dev")==c["name"] and r.get("protocol")!="kernel" for r in self.engine.backend.routes()):raise ValueError("Foreign WAN route; local recovery required")
+        for a in addresses:self.command("ip","address","del",a,"dev",c["name"])
+        self.command("ip","link","set","dev",c["name"],"down")
+        if snapshot["ipv6"] is not None:self.ipv6_path(c).write_text(snapshot["ipv6"]+"\n")
+
+class DynamicWAN:
+    def __init__(self,engine,atomic,backend,runner=None,clock=time.monotonic):
+        self.engine=engine;self.atomic=atomic;self.backend=backend;self.clock=clock
+        self.path=engine.persistent/"dynamic-wan.json"
+        self.journal=engine.root/"dynamic-wan-runtime.json"
+        self.work=engine.root/"dynamic-wan";self.work.mkdir(mode=0o700,exist_ok=True)
+        self.event=self.work/"lease-event.json"
+        self.saved=json.loads(self.path.read_text()) if self.path.exists() else None
+        self.record=json.loads(self.journal.read_text()) if self.journal.exists() else None
+        self.proc=None;self.lease=None;self.message="Dynamic WAN disabled";self.last_event=None
+        self.runner=runner or self.launch
+    def launch(self,args):
+        return subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+    def save_record(self):
+        self.atomic(self.journal,self.record)
+    def cleanup(self):
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                if isinstance(self.proc,subprocess.Popen) and self.runner==self.launch:
+                    import os,signal
+                    try:os.killpg(self.proc.pid,signal.SIGKILL)
+                    except ProcessLookupError:pass
+                else:self.proc.kill()
+                self.proc.wait(timeout=3)
+            self.proc=None
+        self.lease=None
+        if self.record:
+            self.backend.restore(self.record["identity"],self.record["snapshot"],self.record["owned"])
+            self.record=None;self.save_record()
+        self.event.unlink(missing_ok=True)
+    def boot(self):
+        try:
+            self.cleanup()
+            if not self.saved:return
+            c=self.saved
+            if set(c)!={"name","mac"} or not NAME.fullmatch(c["name"]) or not re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}",c["mac"]):raise ValueError("Invalid saved WAN identity")
+            snap=self.backend.snapshot(c)
+            self.record={"identity":c,"snapshot":snap,"owned":[]};self.save_record()
+            self.backend.up(c);self.backend.check(c,None)
+            hook=self.work/"lease-hook";hook.write_text(HOOK,encoding="utf-8");hook.chmod(0o700)
+            self.last_event=None
+            self.proc=self.runner(["/usr/sbin/dhcpcd","-4","-B","-L","--noconfigure","-f","/dev/null","-c",str(hook),"-I","01:"+c["mac"],"-t","0","-y","0","-o","subnet_mask","-o","routers","-o","domain_name_servers","-o","dhcp_lease_time","-o","dhcp_server_identifier",c["name"]])
+            self.message="Acquiring DHCP lease"
+        except Exception as exc:
+            self.fail(exc)
+    def fail(self,exc):
+        try:self.cleanup()
+        except Exception as cleanup:self.message="Local WAN recovery required: "+str(cleanup)[:120];return
+        self.message="Dynamic WAN stopped: "+str(exc)[:160]
+    def change(self,req):
+        op=req.get("action")
+        if op=="dynamic-save":
+            if set(req)!={"action","name","mac"} or self.saved:raise ValueError("Remove previous dynamic WAN first")
+            c={k:req[k] for k in ("name","mac")}
+            if not isinstance(c["name"],str) or not NAME.fullmatch(c["name"]) or not isinstance(c["mac"],str) or not re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}",c["mac"]):raise ValueError("Invalid WAN identity")
+            self.backend.snapshot(c)
+            self.atomic(self.path,c);self.saved=c
+            self.boot()
+        elif op=="dynamic-reconnect":
+            if set(req)!={"action"} or not self.saved:raise ValueError("No dynamic WAN selected")
+            self.boot()
+        elif op=="dynamic-remove":
+            if set(req)!={"action"} or not self.saved:raise ValueError("No dynamic WAN selected")
+            self.cleanup();self.atomic(self.path,None);self.saved=None;self.message="Dynamic WAN disabled"
+        else:raise ValueError("Invalid dynamic WAN action")
+    def update(self,lease):
+        old=self.lease["address"] if self.lease else None
+        new=lease["address"] if lease else None
+        # Record both addresses before the non-atomic kernel transition.
+        if new:self.backend.validate_address(self.saved,new)
+        self.record["owned"]=sorted(set(x for x in (old,new) if x));self.save_record()
+        self.backend.replace(self.saved,old,new)
+        self.record["owned"]=[new] if new else [];self.save_record()
+        self.lease=lease
+        self.message="DHCP lease active" if lease else "Waiting for DHCP lease"
+    def tick(self):
+        if self.proc is None:return
+        try:
+            if self.proc.poll() is not None:raise ValueError("DHCP client exited")
+            self.backend.check(self.saved,self.lease["address"] if self.lease else None)
+            if self.event.exists():
+                if self.event.stat().st_size>8192:raise ValueError("Invalid DHCP event size")
+                raw=self.event.read_bytes()
+                if raw!=self.last_event:
+                    self.last_event=raw;self.update(lease_event(json.loads(raw),self.saved["name"],self.clock()))
+            if self.lease and self.clock()>=self.lease["expires"]:self.update(None)
+        except Exception as exc:
+            self.fail(exc)
+    def status(self):
+        lease=self.lease.copy() if self.lease else None
+        if lease:lease["remaining"]=max(0,int(lease.pop("expires")-self.clock()))
+        return {"saved":self.saved,"running":self.proc is not None,"lease":lease,"message":self.message}
