@@ -33,7 +33,7 @@ jobs:
             elif [[ "$EVENT" == push && "$CREATED" != true && -n "$BEFORE" ]] &&
                  git cat-file -e "$BEFORE^{commit}" &&
                  git cat-file -e "$BEFORE:VERSION" &&
-                 ! git diff --quiet "$BEFORE" HEAD -- VERSION; then
+                 ! git diff --quiet "$BEFORE" HEAD -- VERSION .github/workflows/foundation.yml; then
               eligible=true
             fi
           fi
@@ -88,7 +88,19 @@ jobs:
             exit 0
           fi
           python3 build/iso-builder/build_update.py package --out "build/output/CARDINAL-OS-BASTION-F200-v$version.cup"
-          (cd build/output && sha256sum "CARDINAL-OS-BASTION-F200-v$version.cup" >> SHA256SUMS && sha256sum -c SHA256SUMS)
+          # Docker generated the original manifest as root. Never append to it.
+          # Write a verified replacement in the runner-owned output directory.
+          (
+            set -euo pipefail
+            cd build/output
+            tmp="$(mktemp .SHA256SUMS.XXXXXX)"
+            trap 'rm -f "$tmp"' EXIT
+            cat SHA256SUMS > "$tmp"
+            sha256sum "CARDINAL-OS-BASTION-F200-v$version.cup" >> "$tmp"
+            sha256sum -c "$tmp"
+            chmod 0644 "$tmp"
+            mv -f "$tmp" SHA256SUMS
+          )
       - name: Upload development ISO
         uses: actions/upload-artifact@v4
         with:
