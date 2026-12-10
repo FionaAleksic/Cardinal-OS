@@ -101,3 +101,6 @@ Configuration file manager implemented for USG FLEX 200 text archives. Full sema
 
 ## v0.1.14-dev
 Partial Zyxel parser and central draft model with editable IPv4 addresses and TCP/UDP/IP protocol services. Unsupported commands preserved, no runtime apply. Signed compatible application update from v0.1.13-dev. Practical tests pending.
+
+## v0.1.15-dev
+Object CRUD for supported IPv4/service types, group and zone membership, dependency checks and blank object draft. Unsupported blocks remain read-only. Signed update from v0.1.14-dev; real device acceptance pending.

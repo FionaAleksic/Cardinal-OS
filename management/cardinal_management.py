@@ -449,7 +449,9 @@ def draft_edit(root,id,line,value):
     # Refuse editing unknown original syntax, ambiguous duplicate names or dependent-interface objects.
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,63}",obj["name"]): raise ValueError("Unsupported object name")
     draft_value(obj["kind"],obj["value"])
-    if sum(r["kind"]==obj["kind"] and r["name"]==obj["name"] for r in model["records"])!=1:
+    if not object_safe_block(raw,obj): raise ValueError("Unsupported object block")
+    object_name(obj["name"])
+    if len(object_matches(model,obj["kind"],obj["name"]))!=1:
         raise ValueError("Ambiguous declaration")
     value=draft_value(obj["kind"],value)
     lines=raw.splitlines(keepends=True)
@@ -465,15 +467,180 @@ def draft_edit(root,id,line,value):
     config_write_index(root,index)
     return new
 
+
+OBJECT_TYPES={"address":"address-object","service":"service-object","address-group":"object-group address","service-group":"object-group service","zone":"zone"}
+OBJECT_NAME=re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,62}\Z")
+OBJECT_RESERVED={"any","all","zywall","default","none","self","null"}
+OBJECT_GROUPS={"address-group","service-group","zone"}
+
+def object_name(name):
+    if not OBJECT_NAME.fullmatch(name) or name.lower() in OBJECT_RESERVED:
+        raise ValueError("Invalid or reserved object name")
+    return name
+
+def object_namespace(kind):
+    if kind in ("address","address6","address-group"): return "address"
+    if kind in ("service","service-group"): return "service"
+    return kind
+
+def object_matches(model,kind,name):
+    return [r for r in model["records"] if object_namespace(r["kind"])==object_namespace(kind) and r["name"].casefold()==name.casefold()]
+
+def object_block(raw,obj):
+    lines=raw if isinstance(raw,list) else raw.splitlines(keepends=True)
+    start=obj["line"]-1
+    end=start+1
+    while end<len(lines) and lines[end].startswith((b" ",b"\t")) and lines[end].strip() and not lines[end].lstrip().startswith(b"!"):
+        end+=1
+    return lines,start,end
+
+def object_references(raw,obj):
+    # Conservative lexical count, including opaque commands and other definitions.
+    # This can overcount, but never silently assumes an unsupported command is safe.
+    lines,start,end=object_block(raw,obj)
+    pattern=re.compile(r"(?<![A-Za-z0-9_.-])"+re.escape(obj["name"])+r"(?![A-Za-z0-9_.-])",re.I)
+    return [i+1 for i,line in enumerate(lines) if not start<=i<end and not line.lstrip().startswith(b"!") and pattern.search(line.decode("utf-8-sig" if i==0 else "utf-8"))]
+
+def object_members(model,kind,name,value):
+    if len(value)>2048 or any(c in value for c in "\r\n\0"):
+        raise ValueError("Invalid membership")
+    members=[x.strip() for x in value.split(",")] if value.strip() else []
+    if len(members)>64 or len(set(x.casefold() for x in members))!=len(members):
+        raise ValueError("Too many or duplicate members")
+    if kind=="zone":
+        allowed={r["name"] for r in model["records"] if r["kind"] in ("interface","vlan","ppp","trunk")}
+        for r in model["records"]:
+            if r["kind"]=="zone" and r["name"]!=name:
+                if set(members)&set(r["fields"].get("interface",[])):
+                    raise ValueError("Interface already assigned to another zone")
+        if any(not OBJECT_NAME.fullmatch(m) or m not in allowed for m in members):
+            raise ValueError("Interface must exist in the draft")
+        return [("interface",m) for m in members]
+    itemkind="address" if kind=="address-group" else "service"
+    records=model["records"]
+    result=[]
+    graph={r["name"]:r["fields"].get("object-group",[]) for r in records if r["kind"]==kind}
+    for m in members:
+        group=m.startswith("group:")
+        target=m[6:] if group else m
+        if not OBJECT_NAME.fullmatch(target): raise ValueError("Invalid member")
+        match=object_matches(model,itemkind,target)
+        if len(match)!=1 or match[0]["name"]!=target or match[0]["kind"]!=(kind if group else itemkind):
+            raise ValueError("Member must be a unique declared object of the correct type")
+        if group:
+            todo=[target]; seen=set()
+            while todo:
+                cur=todo.pop()
+                if cur==name: raise ValueError("Cyclic group")
+                if cur not in seen:
+                    seen.add(cur);todo.extend(graph.get(cur,[]))
+        result.append(("object-group" if group else itemkind+"-object",target))
+    return result
+
+def object_member_text(obj):
+    f=obj["fields"]
+    if obj["kind"]=="zone": return ", ".join(f.get("interface",[]))
+    field="address-object" if obj["kind"]=="address-group" else "service-object"
+    return ", ".join(f.get(field,[])+["group:"+v for v in f.get("object-group",[])])
+
+def object_safe_block(raw,obj):
+    lines,start,end=object_block(raw,obj)
+    # Do not delete or rewrite unknown attributes, comments or special vendor forms.
+    kind=obj["kind"]
+    if kind not in OBJECT_TYPES or not OBJECT_NAME.fullmatch(obj["name"]) or obj["name"].lower() in OBJECT_RESERVED:
+        return False
+    if kind not in OBJECT_GROUPS:
+        try: draft_value(kind,obj["value"])
+        except ValueError: return False
+        return end==start+1
+    allowed=("interface",) if kind=="zone" else ("object-group","address-object" if kind=="address-group" else "service-object")
+    return all(any(re.fullmatch(re.escape(k)+r" [A-Za-z][A-Za-z0-9_.-]{0,62}",ln.decode("utf-8").strip()) for k in allowed) for ln in lines[start+1:end])
+
+def object_revision(root,index,raw):
+    draft_model(raw)
+    new=config_save(root,index,"revision-"+secrets.token_hex(4)+".conf",raw)
+    index["draft"]=new
+    config_write_index(root,index)
+    return new
+
+def object_new_draft(root):
+    index=config_index(root)
+    if index.get("draft"): raise ValueError("A draft is already selected")
+    # Synthetic vendor-shaped document, never a production startup configuration.
+    raw=b"! model: USG FLEX 200\n! firmware version: 5.39(ABUI.1)\n! CARDINAL synthetic object draft - incomplete device configuration\n!\nhostname cardinal\n!\n"
+    return object_revision(root,index,raw)
+
+def object_change(root,id,op,kind,name,value=""):
+    index=config_index(root)
+    if index.get("draft")!=id or not id: raise ValueError("Draft changed; reload")
+    if kind not in OBJECT_TYPES: raise ValueError("Unsupported object type")
+    object_name(name)
+    _,raw=config_item(root,index,id)
+    model=draft_model(raw)
+    matches=object_matches(model,kind,name)
+    obj=matches[0] if len(matches)==1 and matches[0]["kind"]==kind and matches[0]["name"]==name else None
+    if op=="add":
+        if matches: raise ValueError("Duplicate object name")
+        # No assumption about firmware built-ins beyond the explicit reserved set.
+    elif op in ("members","remove"):
+        if not obj or not object_safe_block(raw,obj): raise ValueError("Unsupported or ambiguous object block")
+    else: raise ValueError("Unknown action")
+    if op=="remove":
+        if object_references(raw,obj): raise ValueError("Object has references; remove dependencies first")
+        lines,start,end=object_block(raw,obj)
+        del lines[start:end]
+        return object_revision(root,index,b"".join(lines))
+    if op=="members" and kind not in OBJECT_GROUPS: raise ValueError("Not a group or zone")
+    if kind in OBJECT_GROUPS:
+        members=object_members(model,kind,name,value)
+        body=[OBJECT_TYPES[kind]+" "+name]+[" "+key+" "+member for key,member in members]
+    else:
+        body=[OBJECT_TYPES[kind]+" "+name+" "+draft_value(kind,value)]
+    if obj:
+        lines,start,end=object_block(raw,obj)
+        ending=b"\r\n" if lines[start].endswith(b"\r\n") else b"\r" if lines[start].endswith(b"\r") else b"\n"
+        lines[start:end]=[x.encode()+ending for x in body]
+        changed=b"".join(lines)
+    else:
+        ending=b"\r\n" if b"\r\n" in raw else b"\n"
+        changed=raw+(b"" if raw.endswith((b"\n",b"\r")) else ending)+b"!"+ending+ending.join(x.encode() for x in body)+ending+b"!"+ending
+    return object_revision(root,index,changed)
+
+def object_form(csrf,id,op,kind="",name="",value="",label="",editable=False):
+    e=lambda v:html.escape(str(v),quote=True)
+    fields={"csrf":csrf,"id":id}
+    if op!="new":
+        fields.update({"kind":kind})
+        if op!="add": fields["name"]=name
+    h="".join(f'<input type="hidden" name="{k}" value="{e(v)}">' for k,v in fields.items())
+    if op=="add": h+='<input name="name" aria-label="Object name" placeholder="Object name" maxlength="63" required>'
+    if editable:
+        h+=f'<input name="value" aria-label="Value or members" maxlength="2048" value="{e(value)}" placeholder="Value or comma-separated members">'
+    return f'<form method="post" action="/config/object-{op}">{h}<button type="submit">{e(label)}</button></form>'
+
+def object_toolbar(kinds,csrf,model):
+    if model is None:
+        return object_form(csrf,"","new",label="Create empty object draft")
+    supported=[k for k in kinds if k in OBJECT_TYPES]
+    if not supported:return ""
+    return '<section class="panel"><h2>Add object</h2><p>Names must be unique within the object family. For groups, enter comma-separated existing names; use group:NAME for nested groups. For zones, enter existing interface names. Empty membership is a draft only. Address examples: 192.0.2.10, 192.0.2.0/24, fqdn example.org. Service examples: tcp eq 443, udp range 1000 1005.</p>'+''.join('<div>'+html.escape(k)+': '+object_form(csrf,model["id"],"add",k,label="Add "+k,editable=True)+'</div>' for k in supported)+'</section>'
+
 def draft_panel(kinds,csrf):
     e=lambda v:html.escape(str(v),quote=True)
-    try: model=draft_current(config_store())
+    try: root=config_store(); model=draft_current(root)
     except (OSError,ValueError,TypeError,KeyError):
         return '<section class="panel"><h2>Imported configuration</h2><p>Draft unavailable.</p></section>'
     if model is None:
-        return '<section class="panel"><h2>Imported configuration</h2><p>No draft selected. <a href="'+e(CONFIG_PAGE)+'">Import a configuration file</a> first.</p></section>'
+        return '<section class="panel"><h2>Imported configuration</h2><p>No draft selected. <a href="'+e(CONFIG_PAGE)+'">Import a configuration file</a> first, or create a synthetic object draft.</p>'+object_toolbar(kinds,csrf,None)+'</section>'
+    _,source=config_item(root,config_index(root),model["id"])
     from collections import Counter
-    counts=Counter((r["kind"],r["name"]) for r in model["records"])
+    counts=Counter((object_namespace(r["kind"]),r["name"].casefold()) for r in model["records"])
+    source_lines=source.splitlines(keepends=True)
+    refindex={}
+    for n,ln in enumerate(source_lines,1):
+        if ln.lstrip().startswith(b"!"): continue
+        for word in set(re.findall(r"[A-Za-z0-9_.-]+",ln.decode("utf-8-sig" if n==1 else "utf-8").lower())):
+            refindex.setdefault(word,[]).append(n)
     rows=[]
     for r in model["records"]:
         if r["kind"] not in kinds: continue
@@ -481,11 +648,22 @@ def draft_panel(kinds,csrf):
         edit=""
         try:
             draft_value(r["kind"],r["value"])
-            if counts[(r["kind"],r["name"])]==1 and re.fullmatch(r"[A-Za-z0-9_.-]{1,63}",r["name"]):
+            if counts[(object_namespace(r["kind"]),r["name"].casefold())]==1 and OBJECT_NAME.fullmatch(r["name"]) and r["name"].lower() not in OBJECT_RESERVED:
                 edit=f'<form method="post" action="/config/edit"><input type="hidden" name="csrf" value="{e(csrf)}"><input type="hidden" name="id" value="{e(model["id"])}"><input type="hidden" name="line" value="{r["line"]}"><input aria-label="Object value" name="value" maxlength="255" required value="{e(r["value"])}"><button type="submit">Save revision</button></form>'
         except ValueError: pass
+        # For display, count matching lines excluding the declaration and its children.
+        if r["kind"] in OBJECT_TYPES:
+            _,start,end=object_block(source_lines,r)
+            refs=[n for n in refindex.get(r["name"].lower(),[]) if not start<n<=end]
+        else: refs=[]
+        if r["kind"] in OBJECT_TYPES and counts[(object_namespace(r["kind"]),r["name"].casefold())]==1 and object_safe_block(source_lines,r):
+            if r["kind"] in OBJECT_GROUPS:
+                edit+=object_form(csrf,model["id"],"members",r["kind"],r["name"],object_member_text(r),"Save members",True)
+            if not refs:
+                edit+=object_form(csrf,model["id"],"remove",r["kind"],r["name"],label="Remove in new revision")
+        fields+=(" | " if fields else "")+f"Reference lines: {len(refs)}" if r["kind"] in OBJECT_TYPES else ""
         rows.append(f'<tr><td>{e(r["kind"])}</td><td>{e(r["name"])}</td><td>{e(r["value"])}</td><td>{e(fields)}</td><td>{edit}</td></tr>')
-    return ('<section class="panel"><h2>Imported configuration — DRAFT ONLY</h2><p>'+e(model["filename"])+'</p><p>No changes are applied to the device. Edits create a new archived revision; unsupported source lines remain intact.</p><p><a href="'+e(CONFIG_PAGE)+'">Configuration files</a> · <a href="/api/v1/config/draft">Structured JSON</a> · <a href="/config/download?id='+e(model["id"])+'">Export current draft (.conf)</a></p><table><thead><tr><th>Type</th><th>Name</th><th>Value</th><th>Properties</th><th>Edit</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="5">No matching declarations</td></tr>')+'</tbody></table><p>Dependency warnings: '+str(len(model["warnings"]))+' (not a complete vendor validation). See JSON for details.</p></section>')
+    return object_toolbar(kinds,csrf,model)+('<section class="panel"><h2>Imported configuration — DRAFT ONLY</h2><p>'+e(model["filename"])+'</p><p>No changes are applied to the device. Edits create a new archived revision; unsupported source lines remain intact.</p><p><a href="'+e(CONFIG_PAGE)+'">Configuration files</a> · <a href="/api/v1/config/draft">Structured JSON</a> · <a href="/config/download?id='+e(model["id"])+'">Export current draft (.conf)</a></p><table><thead><tr><th>Type</th><th>Name</th><th>Value</th><th>Properties</th><th>Edit</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="5">No matching declarations</td></tr>')+'</tbody></table><p>Dependency warnings: '+str(len(model["warnings"]))+' (not a complete vendor validation). See JSON for details.</p></section>')
 
 class Handler(BaseHTTPRequestHandler):
     def allowed(self):
@@ -562,7 +740,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
@@ -663,6 +841,20 @@ class Handler(BaseHTTPRequestHandler):
                 csrf=parts["csrf"].get_payload(decode=True)
                 payload=parts["package"].get_payload(decode=True)
                 fields={"name":parts["package"].get_filename() or ""}
+            elif op.startswith("object-"):
+                if self.headers.get_content_type()!="application/x-www-form-urlencoded": raise ValueError()
+                vals=parse_qs(raw.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=5)
+                action=op.removeprefix("object-")
+                expected={"csrf","id"} if action=="new" else {"csrf","id","kind","name"}|({"value"} if action in ("add","members") else set())
+                if set(vals)!=expected or any(len(v)!=1 for v in vals.values()): raise ValueError()
+                f={k:v[0] for k,v in vals.items()}
+                if not hmac.compare_digest(f["csrf"].encode(),session[1].encode()): return self.respond(403,"Invalid session")
+                if action=="new":
+                    if f["id"]: raise ValueError("Invalid draft")
+                    object_new_draft(config_store())
+                else:
+                    object_change(config_store(),f["id"],action,f["kind"],f["name"],f.get("value",""))
+                return self.respond(303,location=CONFIG_PAGE)
             elif op=="edit":
                 if self.headers.get_content_type()!="application/x-www-form-urlencoded": raise ValueError()
                 vals=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=4)

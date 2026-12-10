@@ -97,3 +97,7 @@
 ## BASTION F 200 v0.1.14-dev
 - Structured ZLD draft projection, authenticated JSON API, per-tab imported configuration views and local dependency warnings.
 - Validated existing address/service value edits as separate .conf revisions; unchanged source lines preserved; draft rollback by selecting earlier file. No network activation.
+
+## BASTION F 200 v0.1.15-dev
+- Add/remove supported address and service objects, address/service group and zone membership management, conservative reference counts and dependency protection, synthetic empty object draft.
+- Draft-only revision editing and export; no activation.

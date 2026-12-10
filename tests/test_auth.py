@@ -152,6 +152,18 @@ class HTTPSIntegrationTest(unittest.TestCase):
                         self.assertEqual(code,200)
                         self.assertEqual(b.encode(),SAMPLE.replace(b"address-object TEST 192.0.2.2",b"address-object TEST 192.0.2.9"))
                         self.assertEqual(req("POST","/config/edit",fields,session)[0],400)
+                        f={"csrf":"bad","id":new,"kind":"address","name":"NEW","value":"192.0.2.33"}
+                        self.assertEqual(req("POST","/config/object-add",f,session)[0],403)
+                        f["csrf"]=stored[1]
+                        self.assertEqual(req("POST","/config/object-add",f,session,"https://wrong.example")[0],403)
+                        self.assertEqual(req("POST","/config/object-add",f,session)[0],303)
+                        current=web.config_index(root)["draft"]
+                        self.assertNotEqual(current,new)
+                        self.assertTrue(any(r["name"]=="NEW" for r in web.draft_current(root)["records"]))
+                        self.assertEqual(req("POST","/config/object-add",f,session)[0],400)
+                        self.assertEqual(req("POST","/config/object-remove",{"csrf":stored[1],"id":current,"kind":"address","name":"NEW"},session)[0],303)
+                        self.assertFalse(any(r["name"]=="NEW" for r in web.draft_current(root)["records"]))
+
 
                     code,h,b=req("GET","/",cookie=session)
                     self.assertEqual(code,200)
