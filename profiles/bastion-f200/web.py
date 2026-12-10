@@ -127,7 +127,8 @@ def content(s,g,p,t,version,host,ip,iface,uptime,data):
     if s=="Dashboard" and t=="General": return dashboard(version,host,ip,iface,uptime,data)
     if s=="Monitor" and p in ("Port Statistics","Interface Status","Traffic Statistics"):
         return panel(p,port_table(data,iface,p!="Interface Status"))
-    if s=="Configuration" and ((p=="Interface" and t in ("VLAN","PPP","Trunk")) or (p=="Routing" and t=="Policy Route") or (p=="NAT" and t=="NAT") or (g=="Object" and t in ("Address","Address Group","Service","Service Group","Zone")) or (p=="Policy Control" and t=="Policy")):
+    if s=="Configuration" and p=="Interface" and t=="VLAN": return "<!--CARDINAL_NETWORK--><!--CARDINAL_DRAFT-->"
+    if s=="Configuration" and ((p=="Interface" and t in ("PPP","Trunk")) or (p=="Routing" and t=="Policy Route") or (p=="NAT" and t=="NAT") or (g=="Object" and t in ("Address","Address Group","Service","Service Group","Zone")) or (p=="Policy Control" and t=="Policy")):
         return "<!--CARDINAL_DRAFT-->"
     if s=="Configuration" and p=="Interface" and t in ("Ethernet","Port"):
         return panel("Configuration",'<div class="toolbar"><button disabled>Add</button><button disabled>Edit</button><button disabled>Remove</button><button disabled>Activate</button><button disabled>Inactivate</button></div>'+port_table(data,iface)+'<p class="muted">Read-only inventory; no port or zone configuration applied.</p>')+'<!--CARDINAL_NETWORK--><!--CARDINAL_DRAFT-->'

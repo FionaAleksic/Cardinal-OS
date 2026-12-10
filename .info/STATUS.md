@@ -107,3 +107,6 @@ Object CRUD for supported IPv4/service types, group and zone membership, depende
 
 ## v0.1.16-dev
 First restricted live interface transactions. No forwarding, DHCP, gateway or persistent boot configuration. New ISO required; Hyper-V runtime tests pending.
+
+## v0.1.17-dev
+Persistent static IPv4 and 802.1Q VLAN trials on confirmed non-management parents. Linux/Hyper-V practical testing pending. New ISO required; no CUP.

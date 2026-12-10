@@ -172,6 +172,11 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             net.assert_not_called()
                             self.assertEqual(req("POST","/network/apply",f,session)[0],303)
                             net.assert_called_once_with({"action":"apply","name":"eth1","mac":"00:11:22:33:44:55","role":"LAN","address":"192.0.2.1/24","mtu":1500})
+                            net.reset_mock()
+                            v={**f,"vid":"100","address":"198.51.100.1/24"}
+                            self.assertEqual(req("POST","/network/vlan",v,session)[0],303)
+                            net.assert_called_once_with({"action":"vlan","name":"cvlan100","parent":"eth1","vlan_id":100,"mac":"00:11:22:33:44:55","role":"LAN","address":"198.51.100.1/24","mtu":1500})
+
 
 
 

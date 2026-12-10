@@ -688,29 +688,41 @@ def network_panel(csrf):
     e=lambda v:html.escape(str(v),quote=True)
     try:state=network_state()
     except (OSError,ValueError,TypeError,KeyError):
-        return '<section class="panel"><h2>Runtime Interface Management</h2><p>Worker unavailable. Install the v0.1.16-dev ISO and verify management setup.</p></section>'
+        return '<section class="panel"><h2>Runtime Interface Management</h2><p>Worker unavailable. Install the v0.1.17-dev ISO and verify management setup.</p></section>'
     token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
     def form(op,content,label):
         return f'<form method="post" action="/network/{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
     managed={x["name"]:x for x in state["committed"]}
+    saved={x["name"]:x for x in state.get("saved",[])}
     pending=state["pending"]
     rows=[];options=[]
     for i,x in enumerate(state["inventory"],1):
         n=x["name"];cfg=managed.get(n)
         role="Management (protected)" if x["protected"] else cfg["role"] if cfg else "Unassigned"
         if pending and pending["config"]["name"]==n:role=pending["config"]["role"]+" (trial)"
-        if not x["protected"] and x["physical"] and not x["up"] and not x["addresses"] and not cfg:
+        if not x["protected"] and x["physical"] and not x["up"] and not x["addresses"] and not cfg and n not in saved:
             options.append(f'<option value="{e(n+"|"+x["mac"])}">{e(n+" / "+x["mac"])}</option>')
         release=form("release",f'<input type="hidden" name="name" value="{e(n)}">',"Release") if cfg and not pending and not x["protected"] else ""
-        rows.append(f'<tr><td>P{i}</td><td>{e(n)}</td><td>{e(x["mac"])}</td><td>{e(role)}</td><td>{e("Up" if x["up"] else "Down")} / {e("Carrier" if x["carrier"] else "No carrier")}</td><td>{e(", ".join(x["addresses"]) or "-")}</td><td>{e(x["mtu"])}</td><td>{release}</td></tr>')
+        port=("P"+str(x["port"])) if x.get("port") else ("VLAN" if not x["physical"] else "-")
+        rows.append(f'<tr><td>{e(port)}</td><td>{e(n)}</td><td>{e(x["mac"])}</td><td>{e(role)}</td><td>{e("Up" if x["up"] else "Down")} / {e("Carrier" if x["carrier"] else "No carrier")}</td><td>{e(", ".join(x["addresses"]) or "-")}</td><td>{e(x["mtu"])}</td><td>{release}</td></tr>')
+    for n,cfg in saved.items():
+        if n in managed:continue
+        release=form("release",f'<input type="hidden" name="name" value="{e(n)}">',"Remove saved config") if not pending else ""
+        rows.append(f'<tr><td>-</td><td>{e(n)}</td><td>{e(cfg["mac"])}</td><td>{e(cfg["role"])}</td><td>Saved / not restored</td><td>{e(cfg["address"])}</td><td>{e(cfg["mtu"])}</td><td>{release}</td></tr>')
     action=""
     if pending:
         cfg=pending["config"]
-        action='<p>Trial: '+e(cfg["name"]+" "+cfg["address"])+'; remaining '+e(pending["seconds"])+' seconds at last refresh.</p>'+form("commit","","Confirm until reboot")+form("rollback","","Rollback now")
+        action='<p>Trial: '+e(cfg["name"]+" "+cfg["address"])+'; remaining '+e(pending["seconds"])+' seconds at last refresh.</p>'+form("commit","","Confirm and save")+form("rollback","","Rollback now")
     elif options:
         action=form("apply",'<label>NIC <select name="nic">'+''.join(options)+'</select></label><label>Role <select name="role"><option>LAN</option><option>WAN</option><option>DMZ</option><option>OPT</option></select></label><label>Static IPv4/prefix <input name="address" placeholder="192.0.2.1/24" maxlength="32" required></label><label>MTU <input name="mtu" type="number" min="1280" max="9000" value="1500" required></label>',"Apply trial (90 seconds)")
     else:action='<p>No eligible unused Ethernet port detected. Add a second NIC in the lab and leave it down/unconfigured.</p>'
-    return '<section class="panel"><h2>Runtime Interface Management</h2><p>'+e(state["message"])+'</p><p><a href="'+e(NETWORK_PAGE)+'">Refresh runtime status</a></p><p>Runtime only; changes disappear at reboot. P numbers are display order, MAC is the identity. Roles are labels only. No gateway, DHCP, routing, firewall or forwarding is enabled. Management NIC cannot be changed here.</p><table><thead><tr><th>Port</th><th>NIC</th><th>MAC</th><th>Role</th><th>Link</th><th>Address</th><th>MTU</th><th>Action</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="8">Inventory unavailable</td></tr>')+'</tbody></table>'+action+'</section>'
+    if not pending:
+        parents=[c for c in state["committed"] if "vlan_id" not in c]
+        if parents:
+            parentopts="".join(f'<option value="{e(c["name"]+"|"+c["mac"])}">{e(c["name"])}</option>' for c in parents)
+            action+='<h3>Add 802.1Q VLAN</h3>'+form("vlan",'<label>Parent <select name="nic">'+parentopts+'</select></label><label>VLAN ID <input name="vid" type="number" min="1" max="4094" required></label><label>Role <select name="role"><option>LAN</option><option>WAN</option><option>DMZ</option><option>OPT</option></select></label><label>IPv4/prefix <input name="address" placeholder="198.51.100.1/24" maxlength="32" required></label><label>MTU <input name="mtu" type="number" min="1280" max="9000" value="1500" required></label>',"Apply VLAN trial (90 seconds)")
+        if any(n not in managed for n in saved):action+=form("retry","","Retry saved interfaces")
+    return '<section class="panel"><h2>Runtime Interface Management</h2><p>'+e(state["message"])+'</p><p><a href="'+e(NETWORK_PAGE)+'">Refresh runtime status</a></p><p>Confirmed settings are restored at boot on installed systems; live storage is volatile. Port numbers are saved by MAC; NIC name and MAC must match at boot. Roles are labels only. No gateway, DHCP, routing, firewall or forwarding is enabled. Management NIC cannot be changed here.</p><table><thead><tr><th>Port</th><th>NIC</th><th>MAC</th><th>Role</th><th>Link</th><th>Address</th><th>MTU</th><th>Action</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="8">Inventory unavailable</td></tr>')+'</tbody></table>'+action+'</section>'
 
 class Handler(BaseHTTPRequestHandler):
     def allowed(self):
@@ -789,7 +801,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
@@ -935,15 +947,17 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<size<=4096:raise ValueError("Invalid request size")
             raw=self.rfile.read(size)
             if len(raw)!=size:raise ValueError("Incomplete request")
-            vals=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=5)
-            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"name"} if op=="release" else set())
+            vals=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=6)
+            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op=="release" else set())
             if set(vals)!=expected or any(len(v)!=1 for v in vals.values()):raise ValueError("Invalid request fields")
             f={k:v[0] for k,v in vals.items()}
             if not hmac.compare_digest(f["csrf"].encode(),session[1].encode()):return self.respond(403,"Invalid session")
             req={"action":op}
-            if op=="apply":
+            if op in ("apply","vlan"):
                 n,m=f["nic"].split("|")
                 req.update(name=n,mac=m,role=f["role"],address=f["address"],mtu=int(f["mtu"]))
+                if op=="vlan":
+                    vid=int(f["vid"]);req.update(parent=n,name=f"cvlan{vid}",vlan_id=vid)
             elif op=="release":req["name"]=f["name"]
             network_request(req)
         except (ValueError,TypeError,KeyError,UnicodeError) as exc:

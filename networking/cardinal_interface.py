@@ -13,6 +13,7 @@ import tempfile
 import time
 
 ROOT=Path("/run/cardinal-interface")
+PERSIST=Path("/var/lib/cardinal-interface")
 MGMT=Path("/etc/cardinal/management-interface")
 NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\Z")
 MAC=re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}\Z")
@@ -24,6 +25,10 @@ def atomic(path,data,mode=0o600):
         with os.fdopen(fd,"w",encoding="utf-8") as f:
             json.dump(data,f);f.flush();os.fsync(f.fileno())
         os.chmod(tmp,mode);os.replace(tmp,path)
+        if os.name!="nt":
+            d=os.open(path.parent,os.O_RDONLY)
+            try:os.fsync(d)
+            finally:os.close(d)
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
 
@@ -31,7 +36,9 @@ def command(*args):
     return subprocess.check_output(args,text=True,timeout=4,stderr=subprocess.PIPE)
 
 def request_config(req):
-    if set(req)!={"action","name","mac","role","address","mtu"}:raise ValueError("Invalid request fields")
+    base={"action","name","mac","role","address","mtu"}
+    vlan=req.get("action")=="vlan"
+    if set(req)!=(base|{"parent","vlan_id"} if vlan else base) or req.get("action") not in ("apply","vlan"):raise ValueError("Invalid request fields")
     name,mac,role=req["name"],req["mac"],req["role"]
     if not isinstance(name,str) or not NAME.fullmatch(name) or name=="lo" or not isinstance(mac,str) or not MAC.fullmatch(mac):
         raise ValueError("Invalid NIC identity")
@@ -42,11 +49,17 @@ def request_config(req):
         raise ValueError("Invalid IPv4 host address")
     mtu=req["mtu"]
     if type(mtu)!=int or not 1280<=mtu<=9000:raise ValueError("MTU must be 1280-9000")
-    return {"name":name,"mac":mac,"role":role,"address":str(addr),"mtu":mtu}
+    cfg={"name":name,"mac":mac,"role":role,"address":str(addr),"mtu":mtu}
+    if vlan:
+        parent,vid=req["parent"],req["vlan_id"]
+        if not isinstance(parent,str) or not NAME.fullmatch(parent) or parent=="lo" or type(vid)!=int or not 1<=vid<=4094 or name!=f"cvlan{vid}":
+            raise ValueError("Invalid VLAN parent, name or ID")
+        cfg.update(parent=parent,vlan_id=vid)
+    return cfg
 
 class Linux:
     def links(self):
-        return json.loads(command("ip","-j","address","show"))
+        return json.loads(command("ip","-j","-d","address","show"))
     def routes(self):
         return json.loads(command("ip","-j","-4","route","show","table","all"))
     def management(self):
@@ -56,19 +69,41 @@ class Linux:
         if not any(x.get("ifname")==name and x.get("address")==mac for x in self.links()):
             raise ValueError("Management NIC identity unavailable")
         return name,mac
+    def physical(self,link):
+        return (Path("/sys/class/net")/link["ifname"]/"device").exists()
+    def parent(self,cfg):
+        return self.identity({"name":cfg["parent"],"mac":cfg["mac"]})
     def identity(self,cfg):
         mgmt,mac=self.management()
         if cfg["name"]==mgmt or cfg["mac"]==mac:raise ValueError("Management interface is protected")
         links=self.links()
         matches=[x for x in links if x.get("ifname")==cfg["name"] and x.get("address")==cfg["mac"]]
-        if len(matches)!=1 or sum(x.get("address")==cfg["mac"] for x in links)!=1:
+        if "vlan_id" in cfg:
+            parent=self.parent(cfg)
+            if len(matches)!=1:raise ValueError("VLAN missing or identity changed")
+            link=matches[0]
+            info=link.get("linkinfo",{})
+            if info.get("info_kind")!="vlan" or info.get("info_data",{}).get("id")!=cfg["vlan_id"] or not (link.get("link_index")==parent.get("ifindex") if "link_index" in link else link.get("link")==cfg["parent"]) or link.get("ifalias")!="cardinal-managed-vlan" or link.get("master"):
+                raise ValueError("VLAN ownership or parent mismatch")
+            return link
+        if len(matches)!=1 or sum(x.get("address")==cfg["mac"] and self.physical(x) for x in links)!=1:
             raise ValueError("NIC missing, duplicated, or MAC changed")
         link=matches[0]
-        if link.get("link_type")!="ether" or not (Path("/sys/class/net")/cfg["name"]/"device").exists() or link.get("master"):
+        if link.get("link_type")!="ether" or not self.physical(link) or link.get("master"):
             raise ValueError("Only independent physical or VM Ethernet NICs are supported")
         return link
+    def management_ready(self):
+        mgmt,_=self.management()
+        return any(x.get("ifname")==mgmt and any(a.get("family")=="inet" and a.get("scope")=="global" for a in x.get("addr_info",[])) for x in self.links())
     def snapshot(self,cfg):
-        link=self.identity(cfg)
+        if not self.management_ready():
+            raise ValueError("Management IPv4 not ready; retry saved interfaces later")
+        if "vlan_id" in cfg:
+            parent=self.parent(cfg)
+            if "UP" not in parent.get("flags",[]) or cfg["mtu"]>parent["mtu"]:raise ValueError("Parent must be up and MTU sufficient")
+            if any(x.get("ifname")==cfg["name"] for x in self.links()):raise ValueError("VLAN name already exists")
+            link={"flags":[],"addr_info":[],"mtu":cfg["mtu"]}
+        else:link=self.identity(cfg)
         # Fail closed for other network managers; ifupdown remains the management owner.
         for service in ("NetworkManager.service","systemd-networkd.service","dhcpcd.service"):
             r=subprocess.run(["systemctl","is-active","--quiet",service],timeout=4)
@@ -96,9 +131,17 @@ class Linux:
         if value is not None:
             (Path("/proc/sys/net/ipv6/conf")/cfg["name"]/"disable_ipv6").write_text(value+"\n")
     def apply(self,cfg,snapshot):
-        self.identity(cfg)
         n=cfg["name"]
-        self.ipv6(cfg,"1" if snapshot["ipv6"] is not None else None)
+        if "vlan_id" in cfg:
+            self.parent(cfg)
+            command("ip","link","add","link",cfg["parent"],"name",n,"type","vlan","id",str(cfg["vlan_id"]))
+            command("ip","link","set","dev",n,"alias","cardinal-managed-vlan")
+            self.identity(cfg)
+            ipv6=(Path("/proc/sys/net/ipv6/conf")/n/"disable_ipv6")
+            self.ipv6(cfg,"1" if ipv6.exists() else None)
+        else:
+            self.identity(cfg)
+            self.ipv6(cfg,"1" if snapshot["ipv6"] is not None else None)
         command("ip","link","set","dev",n,"mtu",str(cfg["mtu"]))
         command("ip","address","add",cfg["address"],"dev",n)
         command("ip","link","set","dev",n,"up")
@@ -108,6 +151,8 @@ class Linux:
     def has_address(link,cfg):
         return any(a.get("family")=="inet" and f'{a["local"]}/{a["prefixlen"]}'==cfg["address"] for a in link.get("addr_info",[]))
     def restore(self,cfg,snapshot):
+        if "vlan_id" in cfg and not any(x.get("ifname")==cfg["name"] for x in self.links()):
+            return
         link=self.identity(cfg)
         n=cfg["name"]
         # Never flush addresses or routes; refuse if another manager has claimed the NIC.
@@ -115,6 +160,11 @@ class Linux:
             raise ValueError("Foreign address detected; local recovery required")
         if any(r.get("dev")==n and r.get("protocol")!="kernel" for r in self.routes()):
             raise ValueError("Foreign route detected; local recovery required")
+        if "vlan_id" in cfg:
+            command("ip","link","delete","dev",n)
+            return
+        if link.get("ifindex") is not None and any((x.get("link_index")==link.get("ifindex") or x.get("link")==n) and x.get("ifindex")!=link.get("ifindex") for x in self.links()):
+            raise ValueError("Dependent link exists; remove it first")
         if self.has_address(link,cfg):command("ip","address","del",cfg["address"],"dev",n)
         command("ip","link","set","dev",n,"down")
         command("ip","link","set","dev",n,"mtu",str(snapshot["mtu"]))
@@ -124,11 +174,18 @@ class Linux:
         return [{"name":x["ifname"],"mac":x.get("address",""),"mtu":x.get("mtu"),"up":"UP" in x.get("flags",[]),"carrier":"LOWER_UP" in x.get("flags",[]),"protected":x["ifname"]==management[0] or x.get("address")==management[1],"physical":(Path("/sys/class/net")/x["ifname"]/"device").exists(),"addresses":[f'{a["local"]}/{a["prefixlen"]}' for a in x.get("addr_info",[]) if a.get("family") in ("inet","inet6")]} for x in self.links() if x.get("link_type")=="ether" and NAME.fullmatch(x["ifname"])]
 
 class Engine:
-    def __init__(self,root,backend,clock=time.monotonic):
+    def __init__(self,root,backend,clock=time.monotonic,persistent=None):
         self.root=root;self.backend=backend;self.clock=clock
         self.path=root/"journal.json"
         self.state=json.loads(self.path.read_text()) if self.path.exists() else {"pending":None,"committed":{}}
         self.message="Ready"
+        self.persistent=persistent
+        self.desired_path=persistent/"desired.json" if persistent else None
+        self.desired=json.loads(self.desired_path.read_text()) if self.desired_path and self.desired_path.exists() else {}
+        self.port_path=persistent/"ports.json" if persistent else None
+        self.ports=json.loads(self.port_path.read_text()) if self.port_path and self.port_path.exists() else {}
+    def persist(self):
+        if self.desired_path:atomic(self.desired_path,self.desired)
     def save(self):
         atomic(self.path,self.state)
     def rollback(self):
@@ -139,16 +196,63 @@ class Engine:
             self.save()
             self.message="Trial rolled back"
     def recover(self):
-        if self.state["pending"]:self.rollback()
+        # A committed persistent intent may exist if a crash happened between
+        # the two atomic writes. Adopt it only if the actual link verifies.
+        p=self.state["pending"]
+        if p:
+            cfg=p["config"]
+            if self.desired.get(cfg["name"])==cfg:
+                try:
+                    self.verify(cfg)
+                    self.state["committed"][cfg["name"]]=p
+                    self.state["pending"]=None;self.save()
+                except Exception:self.rollback()
+            else:self.rollback()
+        if not self.persistent:return
+        # Complete interrupted release before attempting boot replay.
+        for name,p in list(self.state["committed"].items()):
+            if name not in self.desired:
+                self.backend.restore(p["config"],p["snapshot"])
+                del self.state["committed"][name];self.save()
+        failures=[]
+        for name,cfg in sorted(self.desired.items(),key=lambda item:("vlan_id" in item[1],item[0])):
+            if name in self.state["committed"]:continue
+            try:
+                cfg=request_config({"action":"vlan" if "vlan_id" in cfg else "apply",**cfg})
+                if "vlan_id" in cfg:self.check_parent(cfg)
+                snap=self.backend.snapshot(cfg)
+                self.state["pending"]={"config":cfg,"snapshot":snap,"deadline":self.clock()+TIMEOUT}
+                self.save()
+                self.backend.apply(cfg,snap)
+                self.verify(cfg)
+                self.state["committed"][name]=self.state["pending"]
+                self.state["pending"]=None;self.save()
+            except Exception:
+                failures.append(name)
+                if self.state["pending"]:
+                    try:self.rollback()
+                    except Exception:raise ValueError("Boot recovery requires local console")
+        self.message="Saved interfaces restored" if not failures else "Saved interfaces not restored: "+", ".join(failures)
+    def verify(self,cfg):
+        link=self.backend.identity(cfg)
+        if "UP" not in link.get("flags",[]) or link.get("mtu")!=cfg["mtu"] or not Linux.has_address(link,cfg):
+            raise ValueError("Trial no longer matches live settings")
+    def check_parent(self,cfg):
+        p=self.state["committed"].get(cfg["parent"])
+        if not p or "vlan_id" in p["config"] or p["config"]["mac"]!=cfg["mac"]:
+            raise ValueError("VLAN parent must be a confirmed CARDINAL Ethernet port")
+        self.verify(p["config"])
     def tick(self):
         p=self.state["pending"]
         if p and self.clock()>=p["deadline"]:self.rollback()
     def act(self,req):
         self.tick()
         op=req.get("action")
-        if op=="apply":
+        if op in ("apply","vlan"):
             if self.state["pending"]:raise ValueError("Confirm or roll back the current trial first")
             cfg=request_config(req)
+            if "vlan_id" in cfg:self.check_parent(cfg)
+            if cfg["name"] in self.desired:raise ValueError("Saved interface exists; release it before changing")
             if cfg["name"] in self.state["committed"]:raise ValueError("Release the managed port before reconfiguring")
             snap=self.backend.snapshot(cfg)
             self.state["pending"]={"config":cfg,"snapshot":snap,"deadline":self.clock()+TIMEOUT}
@@ -162,25 +266,46 @@ class Engine:
             if set(req)!={"action"} or not self.state["pending"]:raise ValueError("No active trial")
             if op=="rollback":self.rollback()
             else:
-                p=self.state["pending"];link=self.backend.identity(p["config"])
-                if "UP" not in link.get("flags",[]) or link.get("mtu")!=p["config"]["mtu"] or not Linux.has_address(link,p["config"]):raise ValueError("Trial no longer matches live settings")
+                p=self.state["pending"];self.verify(p["config"])
+                if self.persistent:
+                    name=p["config"]["name"]
+                    self.desired[name]=p["config"]
+                    try:self.persist()
+                    except Exception:
+                        del self.desired[name];raise
                 self.state["committed"][p["config"]["name"]]=p
                 self.state["pending"]=None;self.save()
-                self.message="Confirmed until reboot"
+                self.message="Confirmed and saved" if self.persistent else "Confirmed until reboot"
         elif op=="release":
             if set(req)!={"action","name"} or self.state["pending"]:raise ValueError("Invalid release")
             name=req["name"]
-            if name not in self.state["committed"]:raise ValueError("Port not managed")
-            p=self.state["committed"][name]
-            self.backend.restore(p["config"],p["snapshot"])
-            del self.state["committed"][name];self.save()
+            if any(c.get("parent")==name for c in self.desired.values()) or any(p["config"].get("parent")==name for p in self.state["committed"].values()):raise ValueError("Remove dependent VLANs first")
+            if name not in self.state["committed"] and name not in self.desired:raise ValueError("Port not managed")
+            p=self.state["committed"].get(name)
+            if name in self.desired:
+                old=self.desired.pop(name)
+                try:self.persist()
+                except Exception:self.desired[name]=old;raise
+            if p:
+                self.backend.restore(p["config"],p["snapshot"])
+                del self.state["committed"][name];self.save()
             self.message="Port released"
+        elif op=="retry":
+            if set(req)!={"action"} or self.state["pending"]:raise ValueError("Invalid retry")
+            self.recover()
         else:raise ValueError("Unknown action")
     def publish(self):
         try: inventory=self.backend.inventory()
         except Exception:inventory=[]
+        changed=False
+        for item in sorted(inventory,key=lambda x:x["mac"]):
+            if item["physical"] and MAC.fullmatch(item["mac"]) and item["mac"] not in self.ports:
+                self.ports[item["mac"]]=max(self.ports.values(),default=0)+1;changed=True
+        if changed and self.port_path:atomic(self.port_path,self.ports)
+        for item in inventory:
+            item["port"]=self.ports.get(item["mac"]) if item["physical"] else None
         p=self.state["pending"]
-        atomic(self.root/"status.json",{"inventory":inventory,"pending":None if not p else {"config":p["config"],"seconds":max(0,int(p["deadline"]-self.clock()))},"committed":[p["config"] for p in self.state["committed"].values()],"message":self.message,"updated":time.time()},0o644)
+        atomic(self.root/"status.json",{"inventory":inventory,"pending":None if not p else {"config":p["config"],"seconds":max(0,int(p["deadline"]-self.clock()))},"committed":[p["config"] for p in self.state["committed"].values()],"saved":list(self.desired.values()),"persistent":bool(self.persistent),"message":self.message,"updated":time.time()},0o644)
 
 def read_exact(conn,n):
     out=bytearray()
@@ -192,7 +317,14 @@ def read_exact(conn,n):
 
 def main():
     import grp
-    engine=Engine(ROOT,Linux())
+    engine=Engine(ROOT,Linux(),persistent=PERSIST)
+    # Management DHCP may settle shortly after the bootstrap unit exits.
+    if engine.desired and not engine.state["pending"]:
+        for _ in range(20):
+            try:
+                if engine.backend.management_ready():break
+            except (OSError,ValueError,KeyError,subprocess.SubprocessError):pass
+            time.sleep(1)
     try:engine.recover()
     except Exception:engine.message="Pending recovery failed; local console required"
     path=ROOT/"control.sock";path.unlink(missing_ok=True)

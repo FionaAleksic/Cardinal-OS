@@ -105,3 +105,7 @@
 ## BASTION F 200 v0.1.16-dev
 - Runtime Ethernet inventory, role labels, static IPv4 and MTU trials on spare NICs; timed rollback, confirmation and release.
 - Protected management NIC, dedicated root service; ISO-only migration, no CUP.
+
+## BASTION F 200 v0.1.17-dev
+- Persistent confirmed Ethernet and VLAN settings, boot replay with validation, stable MAC port numbers, VLAN parent dependency and retry/remove saved configuration.
+- ISO-only migration; DHCP WAN, gateway, bridge and trunk deferred.

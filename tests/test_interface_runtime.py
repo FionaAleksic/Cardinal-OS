@@ -73,8 +73,8 @@ class LinuxValidationTest(unittest.TestCase):
     def test_reject_overlap(self):
         b=n.Linux()
         target={"ifname":"eth1","flags":[],"addr_info":[],"mtu":1500}
-        other={"ifname":"eth0","addr_info":[{"family":"inet","local":"192.0.2.20","prefixlen":24}]}
-        with patch.object(b,"identity",return_value=target),patch.object(b,"links",return_value=[other,target]),patch.object(b,"routes",return_value=[]),patch.object(n.subprocess,"run",side_effect=[MagicMock(returncode=3),MagicMock(returncode=4),MagicMock(returncode=3),MagicMock(returncode=1)]):
+        other={"ifname":"eth0","addr_info":[{"family":"inet","local":"192.0.2.20","prefixlen":24,"scope":"global"}]}
+        with patch.object(b,"management",return_value=("eth0","00:11:22:33:44:00")),patch.object(b,"identity",return_value=target),patch.object(b,"links",return_value=[other,target]),patch.object(b,"routes",return_value=[]),patch.object(n.subprocess,"run",side_effect=[MagicMock(returncode=3),MagicMock(returncode=4),MagicMock(returncode=3),MagicMock(returncode=1)]):
             with self.assertRaisesRegex(ValueError,"overlaps"):b.snapshot(CFG)
     def test_restore_no_foreign_address(self):
         b=n.Linux()
