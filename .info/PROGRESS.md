@@ -13,3 +13,6 @@ Stand: 10.12.2026. Grundlage: veröffentlichte Entwicklungsversion **v0.1.29-dev
 - [02-ARCHITEKTUR.md](02-ARCHITEKTUR.md), [25-CONFIG-ENGINE.md](25-CONFIG-ENGINE.md): Architekturentwurf und aktuelles Konfigurationsmodell getrennt lesen.
 - [06-SECURITY.md](06-SECURITY.md), [32-FIREWALL.md](32-FIREWALL.md), [39-NETWORK-ZONES.md](39-NETWORK-ZONES.md), [40-POLICY-OBJECTS.md](40-POLICY-OBJECTS.md): Sicherheitsmodell und bisherige Implementierung.
 - [BACKLOG.md](BACKLOG.md), [FEATURE-MATRIX.md](FEATURE-MATRIX.md): aktueller Arbeitsvorrat und Referenzabdeckung; der frühe Entwurf [03-ROADMAP.md](03-ROADMAP.md) bleibt historischer Stand.
+
+- Die erste .30-Teilfunktion ist im Feature-Branch umgesetzt. Basisnachweis: 206 lokale Tests sowie erfolgreiche [Foundation Checks](https://github.com/FionaAleksic/Cardinal-OS/actions/runs/48573520367) und [isolierte Debian-Pakettests](https://github.com/FionaAleksic/Cardinal-OS/actions/runs/48573520666) für d5820ca. Details: [41-ADVANCED-SECURITY-POLICY.md](41-ADVANCED-SECURITY-POLICY.md).
+- Offen: Kandidaten-ISO, Hyper-V-Installation und Neustart; CUP-Rückrollweg für Konfigurationen mit deaktivierten Regelentwürfen. Noch keine Signieranforderung.
