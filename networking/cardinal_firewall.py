@@ -90,8 +90,9 @@ class Nft:
         return counts
 
 class Firewall:
-    def __init__(self,engine,atomic,backend=None,nat=None):
+    def __init__(self,engine,atomic,backend=None,nat=None,wan=None):
         self.engine=engine;self.atomic=atomic;self.backend=backend or Nft()
+        self.wan=wan
         self.nat=nat;self.nat_counts={}
         self.path=engine.persistent/"firewall.json"
         self.saved=json.loads(self.path.read_text()) if self.path.exists() else {"enabled":False,"rules":[]}
@@ -110,6 +111,7 @@ class Firewall:
             lookup=interfaces if state["enabled"] else {a:r["source"],b:r["destination"]}
             if {**normalize(req,lookup),"id":id}!=r:raise ValueError("Rule or interface identity changed")
         if state["enabled"]:
+            if self.wan:self.wan.health()
             if self.engine.state["pending"] or not self.engine.backend.management_ready():raise ValueError("Management not ready or interface trial active")
             if not any(r["verdict"]=="allow" for r in state["rules"]):raise ValueError("Create at least one allow rule")
             for name in sorted({r[k]["name"] for r in state["rules"] for k in ("source","destination")}):

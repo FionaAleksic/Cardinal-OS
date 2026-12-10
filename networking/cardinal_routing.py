@@ -73,6 +73,7 @@ class Routing:
         if not self.backend.forwarding_off() and not self.forwarding_allowed():raise ValueError("Disable IPv4 forwarding before using this preview")
         net=ip.IPv4Network(r["destination"])
         for x in rows:
+            if str(x.get("table"))=="4223":continue
             other=ip.IPv4Network(dest(x))
             if allow_owned and exact(x,r):continue
             if net.prefixlen==0:
@@ -180,3 +181,137 @@ class Routing:
             except (OSError,ValueError,subprocess.SubprocessError):rows=[]
             self.observed=[{k:x[k] for k in ("dst","gateway","dev","metric","protocol","table","type") if k in x} for x in rows[:512]]
         return {"saved":list(self.saved.values()),"active":self.active,"errors":self.errors,"message":self.message,"observed":self.observed}
+
+"""Dedicated IPv4 transit routing, independent of appliance-originated traffic."""
+import ipaddress as ip
+import json
+import re
+import time
+from pathlib import Path
+
+TABLE="4223"
+WAN_PROTO="243"
+PRIOS=(12000,12001,12002)
+NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\Z")
+
+def normalize_wan(req,interfaces):
+    if set(req)!={"action","lan","wan","gateway"} or req["action"]!="wan-save":raise ValueError("Invalid WAN request")
+    a,b=req["lan"],req["wan"]
+    if not isinstance(a,str) or not isinstance(b,str) or a==b or a not in interfaces or b not in interfaces or not NAME.fullmatch(a) or not NAME.fullmatch(b):raise ValueError("Select distinct confirmed interfaces")
+    lan,wan=interfaces[a],interfaces[b]
+    if lan["role"] not in ("LAN","DMZ") or wan["role"]!="WAN":raise ValueError("Select LAN/DMZ and WAN roles")
+    gw=ip.IPv4Address(req["gateway"]);addr=ip.IPv4Interface(wan["address"])
+    if not addr.network.network_address<gw<addr.network.broadcast_address or gw==addr.ip:raise ValueError("Gateway must be on WAN subnet")
+    return {"lan":lan.copy(),"wan":wan.copy(),"gateway":str(gw)}
+
+class LinuxWAN:
+    def __init__(self,command):self.command=command
+    def rules(self):return json.loads(self.command("ip","-j","-N","-4","rule","show"))
+    def routes(self):
+        return [r for r in json.loads(self.command("ip","-j","-N","-4","route","show","table","all")) if str(r.get("table"))==TABLE]
+    def specs(self,c):
+        lan=c["lan"]["name"]
+        return [("priority",str(PRIOS[0]),"iif",lan,"lookup","main","suppress_prefixlength","0","protocol",WAN_PROTO),
+                ("priority",str(PRIOS[1]),"iif",lan,"lookup",TABLE,"protocol",WAN_PROTO),
+                ("priority",str(PRIOS[2]),"iif",lan,"prohibit","protocol",WAN_PROTO)]
+    def rule_matches(self,r,c,i):
+        if r.get("priority")!=PRIOS[i] or r.get("iif")!=c["lan"]["name"] or r.get("src","all") not in ("all","0.0.0.0/0") or r.get("dst","all") not in ("all","0.0.0.0/0"):return False
+        if set(r)-{"priority","src","dst","iif","table","suppress_prefixlen","action","protocol","flags"}:return False
+        if r.get("flags") or str(r.get("protocol"))!=WAN_PROTO:return False
+        if i==0:return str(r.get("table")) in ("254","main") and r.get("suppress_prefixlen")==0
+        if i==1:return str(r.get("table"))==TABLE and "suppress_prefixlen" not in r
+        return r.get("action") in ("prohibit",8,"8")
+    def route_matches(self,r,c,i):
+        w=c["wan"];net=str(ip.IPv4Interface(w["address"]).network)
+        if r.get("dev")!=w["name"] or str(r.get("protocol"))!=PROTO or r.get("nexthops") or r.get("metric",0)!=0 or r.get("flags") or str(r.get("type","unicast")) not in ("unicast","1"):return False
+        if i==0:return r.get("dst")==net and not r.get("gateway") and str(r.get("scope")) in ("link","253")
+        return r.get("dst","default") in ("default","0.0.0.0/0") and r.get("gateway")==c["gateway"]
+    def route_specs(self,c):
+        w=c["wan"];net=str(ip.IPv4Interface(w["address"]).network)
+        return [("table",TABLE,net,"dev",w["name"],"scope","link","proto",WAN_PROTO),
+                ("table",TABLE,"default","via",c["gateway"],"dev",w["name"],"proto",WAN_PROTO)]
+    def check(self,c,complete=False):
+        rules=self.rules();routes=self.routes()
+        for r in rules:
+            p=r.get("priority")
+            if p in PRIOS:
+                if not self.rule_matches(r,c,PRIOS.index(p)):raise ValueError("Reserved WAN rule priority occupied")
+            elif p not in (0,32766,32767) or str(r.get("table")) not in ({"0":"255","32766":"254","32767":"253"}.get(str(p),""),{"0":"local","32766":"main","32767":"default"}.get(str(p),"")) or set(r)-{"priority","src","dst","table","protocol","flags"} or r.get("flags") or r.get("src","all") not in ("all","0.0.0.0/0") or r.get("dst","all") not in ("all","0.0.0.0/0"):
+                raise ValueError("Foreign policy routing rules present")
+        if any(sum(r.get("priority")==p for r in rules)!=1 for p in (0,32766,32767)):raise ValueError("Unexpected system routing rules")
+        for r in routes:
+            if not any(self.route_matches(r,c,i) for i in range(2)):raise ValueError("Reserved WAN table occupied")
+        if complete:
+            if any(sum(self.rule_matches(r,c,i) for r in rules)!=1 for i in range(3)) or any(sum(self.route_matches(r,c,i) for r in routes)!=1 for i in range(2)):
+                raise ValueError("WAN routing state incomplete")
+    def install(self,c):
+        self.check(c)
+        # Install terminal prohibit first so an incomplete table never falls back to main default.
+        for i in (2,1,0):
+            if not any(self.rule_matches(r,c,i) for r in self.rules()):
+                self.command("ip","-4","rule","add",*self.specs(c)[i])
+        for i,s in enumerate(self.route_specs(c)):
+            if not any(self.route_matches(r,c,i) for r in self.routes()):self.command("ip","-4","route","add",*s)
+        self.check(c,True)
+    def remove(self,c):
+        for i,s in enumerate(self.specs(c)):
+            if any(self.rule_matches(r,c,i) for r in self.rules()):self.command("ip","-4","rule","del",*s)
+        for i,s in reversed(list(enumerate(self.route_specs(c)))):
+            if any(self.route_matches(r,c,i) for r in self.routes()):self.command("ip","-4","route","del",*s)
+    def reverse_path_ok(self,c):
+        # No global sysctl changes. Strict reverse-path filtering may reject WAN replies
+        # while management still owns main default.
+        base=Path("/proc/sys/net/ipv4/conf")
+        return max(int((base/n/"rp_filter").read_text()) for n in ("all",c["wan"]["name"]))!=1
+
+class WAN:
+    def __init__(self,engine,atomic,backend):
+        self.engine=engine;self.atomic=atomic;self.backend=backend
+        self.path=engine.persistent/"wan-policy.json"
+        self.saved=json.loads(self.path.read_text()) if self.path.exists() else None
+        self.active=False;self.message="No WAN policy configured";self.last=0
+    def interfaces(self):
+        return {k:p["config"] for k,p in self.engine.state["committed"].items() if self.engine.desired.get(k)==p["config"]}
+    def validate(self,c):
+        if normalize_wan({"action":"wan-save","lan":c["lan"]["name"],"wan":c["wan"]["name"],"gateway":c["gateway"]},self.interfaces())!=c:raise ValueError("WAN identity changed")
+        if self.engine.state["pending"] or not self.engine.backend.management_ready():raise ValueError("Management not ready or interface trial active")
+        for k in ("lan","wan"):self.engine.verify(c[k])
+        if not self.backend.reverse_path_ok(c):raise ValueError("Strict WAN rp_filter conflicts with separate default; configure loose mode locally")
+    def boot(self):
+        if not self.saved:return
+        try:
+            self.validate(self.saved);self.backend.install(self.saved);self.active=True;self.message="WAN policy active"
+        except Exception as exc:self.active=False;self.message=str(exc)[:160]
+    def health(self):
+        if self.saved:
+            if not self.active:raise ValueError("Saved WAN policy inactive")
+            self.validate(self.saved);self.backend.check(self.saved,True)
+    def tick(self):
+        if not self.saved or time.monotonic()-self.last<2:return
+        self.last=time.monotonic()
+        try:self.health()
+        except Exception as exc:self.active=False;self.message=str(exc)[:160]
+    def change(self,req):
+        op=req.get("action")
+        if self.engine.state["pending"]:raise ValueError("Finish interface trial first")
+        if op=="wan-save":
+            if self.saved:raise ValueError("Remove previous WAN policy before changing")
+            c=normalize_wan(req,self.interfaces());self.validate(c);self.backend.check(c)
+            self.atomic(self.path,c);self.saved=c
+            self.boot()
+            if not self.active:raise ValueError(self.message)
+        elif op=="wan-retry":
+            if set(req)!={"action"} or not self.saved:raise ValueError("No saved WAN policy")
+            self.boot()
+            if not self.active:raise ValueError(self.message)
+        elif op=="wan-remove":
+            if set(req)!={"action"} or not self.saved:raise ValueError("No saved WAN policy")
+            self.backend.remove(self.saved);self.atomic(self.path,None);self.saved=None;self.active=False;self.message="WAN policy removed"
+        else:raise ValueError("Unknown WAN action")
+    def depends(self,name):return bool(self.saved and any(self.saved[k]["name"]==name for k in ("lan","wan")))
+    def stop(self):
+        if self.saved:
+            try:self.backend.remove(self.saved)
+            except Exception as exc:print("WAN cleanup failed: "+str(exc)[:160],flush=True)
+        self.active=False
+    def status(self):return {"saved":self.saved,"active":self.active,"message":self.message,"table":int(TABLE)}

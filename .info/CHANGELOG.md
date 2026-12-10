@@ -131,3 +131,7 @@
 ## BASTION F 200 v0.1.22-dev
 - Persistent IPv4 NAT, masquerade/SNAT, scoped TCP/UDP virtual servers, firewall allow dependencies, translation counters and optional DHCP router option.
 - Signed CUP v2 from v0.1.21-dev, isolated NAT packet tests. WAN policy routing and DHCP client deferred.
+
+## BASTION F 200 v0.1.23-dev
+- Persistent static WAN policy for one LAN/DMZ ingress, separate table 4223 and management default preservation, firewall health guard and explicit retry/removal.
+- Signed CUP v2 from v0.1.22-dev. WAN DHCP, DNS resolver and real Internet probe deferred.

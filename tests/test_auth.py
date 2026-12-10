@@ -208,6 +208,15 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             net.assert_not_called()
                             self.assertEqual(req("POST","/network/nat-add",nat,session)[0],303)
                             net.assert_called_once_with({"action":"nat-add","mode":"dnat","lan":"eth1","wan":"eth2","network":"198.51.100.0/24","protocol":"tcp","external":8443,"target":"192.0.2.20","internal":443})
+                            net.reset_mock()
+                            wan={"csrf":"bad","lan":"eth1","wan":"eth2","gateway":"198.51.100.254"}
+                            self.assertEqual(req("POST","/network/wan-save",wan,session)[0],403)
+                            wan["csrf"]=stored[1]
+                            self.assertEqual(req("POST","/network/wan-save",wan,session,"https://wrong.example")[0],403)
+                            net.assert_not_called()
+                            self.assertEqual(req("POST","/network/wan-save",wan,session)[0],303)
+                            net.assert_called_once_with({"action":"wan-save","lan":"eth1","wan":"eth2","gateway":"198.51.100.254"})
+
 
 
 

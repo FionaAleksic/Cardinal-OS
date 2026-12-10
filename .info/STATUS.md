@@ -125,3 +125,6 @@ IPv4 transit firewall implemented; 146 local tests passed. v0.1.20 workflow #27 
 
 ## v0.1.22-dev
 NAT and DHCP gateway advertisement implemented; 153 local tests passed. v0.1.21 workflow #28 succeeded. Signed system CUP from 0.1.21-dev. Real NAT CI and Hyper-V tests pending; general Internet connectivity not established.
+
+## v0.1.23-dev
+Static WAN policy routing implemented; 160 local tests passed. v0.1.22 workflow #29 succeeded. Signed system CUP from 0.1.22-dev. Actual Linux policy routing CI and Hyper-V Internet tests pending.

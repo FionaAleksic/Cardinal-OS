@@ -774,6 +774,28 @@ def dhcp_panel(csrf,monitor=False):
 ROUTING_PAGE="/ui?section=Configuration&group=Network&page=Routing&tab=Static+Route"
 ROUTING_STATE=Path("/run/cardinal-interface/routing-status.json")
 
+WAN_STATE=Path("/run/cardinal-interface/wan-status.json")
+def wan_panel(csrf):
+    e=lambda v:html.escape(str(v),quote=True)
+    try:
+        s=json.loads(WAN_STATE.read_text());n=network_state()
+        if not 0<=time.time()-s["updated"]<20 or s["saved"] is not None and not isinstance(s["saved"],dict):raise ValueError("Invalid WAN status")
+    except (OSError,ValueError,TypeError,KeyError):
+        return '<section class="panel"><h2>WAN Policy Routing</h2><p>WAN worker unavailable.</p></section>'
+    token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
+    def form(op,content,label):
+        return f'<form method="post" action="/network/wan-{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
+    out='<section class="panel"><h2>WAN Policy Routing (IPv4)</h2><p>'+e(s["message"])+'</p><p>Separate table 4223 for traffic entering one selected LAN/DMZ interface. More-specific main routes remain in effect. Management-originated traffic keeps the main table. No Internet reachability probe. Disable forwarding before changes.</p>'
+    c=s["saved"]
+    if c:
+        out+='<p>LAN/DMZ: '+e(c["lan"]["name"])+' · WAN: '+e(c["wan"]["name"])+' · Gateway: '+e(c["gateway"])+' · '+("Active" if s["active"] else "Inactive")+'</p>'+form("retry","","Retry saved WAN policy")+form("remove","","Remove WAN policy")
+    elif not n["pending"]:
+        lan="".join(f'<option value="{e(c["name"])}">{e(c["name"]+" / "+c["address"])}</option>' for c in n["committed"] if c["role"] in ("LAN","DMZ"))
+        wan="".join(f'<option value="{e(c["name"])}">{e(c["name"]+" / "+c["address"])}</option>' for c in n["committed"] if c["role"]=="WAN")
+        if lan and wan:out+=form("save",'<label>LAN/DMZ <select name="lan">'+lan+'</select></label><label>Static WAN <select name="wan">'+wan+'</select></label><label>Upstream gateway <input name="gateway" required></label>',"Save WAN policy")
+        else:out+='<p>Confirm a LAN/DMZ and static WAN first.</p>'
+    return out+'</section>'
+
 def routing_panel(csrf):
     e=lambda v:html.escape(str(v),quote=True)
     try:
@@ -802,7 +824,7 @@ def routing_panel(csrf):
     else:out+='<p>Finish the interface trial before changing routes.</p>'
     out+='</section><section class="panel"><h2>Kernel IPv4 Routing Table</h2><p>Observed routes from all tables; maximum 512 rows.</p><table><thead><tr><th>Destination</th><th>Gateway</th><th>Device</th><th>Metric</th><th>Protocol</th><th>Table</th></tr></thead><tbody>'
     out+="".join('<tr>'+''.join('<td>'+e(r.get(k,default))+'</td>' for k,default in (("dst","default"),("gateway","-"),("dev","-"),("metric",0),("protocol","-"),("table","main")))+'</tr>' for r in s["observed"])
-    return out+'</tbody></table></section>'
+    return out+'</tbody></table></section>'+wan_panel(csrf)
 
 
 FIREWALL_PAGE="/ui?section=Configuration&group=Security+Policy&page=Policy+Control&tab=Policy"
@@ -953,7 +975,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router","/network/wan-save","/network/wan-remove","/network/wan-retry"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
@@ -1100,7 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
             raw=self.rfile.read(size)
             if len(raw)!=size:raise ValueError("Incomplete request")
             vals=parse_qs(raw.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=9)
-            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","enabled"} if op=="dhcp-router" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"source","destination","src","dst","protocol","port","verdict","log"} if op=="fw-add" else {"id"} if op in ("fw-remove","fw-up","fw-down","nat-remove") else {"mode","lan","wan","network"}|({"protocol","external","target","internal"} if vals.get("mode")==["dnat"] else set()) if op=="nat-add" else set())
+            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","enabled"} if op=="dhcp-router" else {"lan","wan","gateway"} if op=="wan-save" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"source","destination","src","dst","protocol","port","verdict","log"} if op=="fw-add" else {"id"} if op in ("fw-remove","fw-up","fw-down","nat-remove") else {"mode","lan","wan","network"}|({"protocol","external","target","internal"} if vals.get("mode")==["dnat"] else set()) if op=="nat-add" else set())
             if set(vals)!=expected or any(len(v)!=1 for v in vals.values()):raise ValueError("Invalid request fields")
             f={k:v[0] for k,v in vals.items()}
             if not hmac.compare_digest(f["csrf"].encode(),session[1].encode()):return self.respond(403,"Invalid session")
@@ -1118,6 +1140,7 @@ class Handler(BaseHTTPRequestHandler):
             elif op=="dhcp-router":
                 if f["enabled"] not in ("yes","no"):raise ValueError("Invalid router option")
                 req.update(name=f["name"],enabled=f["enabled"]=="yes")
+            elif op=="wan-save":req.update({k:f[k] for k in ("lan","wan","gateway")})
             elif op=="route-add":req.update(name=f["name"],destination=f["destination"],gateway=f["gateway"],metric=int(f["metric"]))
             elif op=="route-remove":req["destination"]=f["destination"]
             elif op=="fw-add":
@@ -1131,7 +1154,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError,KeyError,UnicodeError) as exc:
             return self.respond(400,'<p>'+html.escape(str(exc))+'</p><a href="'+html.escape(NETWORK_PAGE,quote=True)+'">Return to Ethernet</a>')
         except OSError:return self.respond(503,"Network worker unavailable")
-        return self.respond(303,location=NAT_PAGE if op.startswith("nat-") else FIREWALL_PAGE if op.startswith("fw-") else ROUTING_PAGE if op.startswith("route-") else NETWORK_PAGE)
+        return self.respond(303,location=NAT_PAGE if op.startswith("nat-") else FIREWALL_PAGE if op.startswith("fw-") else ROUTING_PAGE if op.startswith(("route-","wan-")) else NETWORK_PAGE)
 
     def log_message(self,fmt,*args): pass
 
