@@ -46,3 +46,10 @@ Siehe [10-BUILD-DEV.md](10-BUILD-DEV.md) fuer Build-Rezept, Testkommandos und Ei
 
 ## Current branch strategy
 See [19-BRANCH-STRATEGY.md](19-BRANCH-STRATEGY.md). Canonical repository: https://github.com/FionaAleksic/Cardinal-OS. Current common baseline v0.1.8-dev. This section supersedes earlier historical branch and repository instructions.
+
+## Aktueller Arbeitseinstieg
+
+- [Entwicklungsroadmap](03-ROADMAP.md), [Feature-Matrix](FEATURE-MATRIX.md) und [priorisierter Backlog](BACKLOG.md).
+- [Fortschritt](PROGRESS.md), [Testnachweise](TEST-REPORT.md), [bekannte Einschränkungen](KNOWN-ISSUES.md).
+- [Architektur](02-ARCHITEKTUR.md), [Sicherheitsanforderungen](06-SECURITY.md) und [Entscheidungen](09-ENTSCHEIDUNGEN.md) bleiben in den bestehenden Kapiteln.
+- [Statusverlauf](STATUS.md) und [Changelog](CHANGELOG.md) dokumentieren auch frühere, überholte Stände.
