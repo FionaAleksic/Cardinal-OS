@@ -253,6 +253,7 @@ class FirewallTest(unittest.TestCase):
         self.f.change(REQ)
         self.f.change({"action":"fw-enable"})
         self.f.storage.journal.write_bytes(b" "* (f.POLICY_FILE_LIMIT+1))
+        self.f.storage.journal.chmod(0o600)
         new=self.reloaded()
         self.assertFalse(new.active)
         self.assertFalse(self.nft.enabled)
