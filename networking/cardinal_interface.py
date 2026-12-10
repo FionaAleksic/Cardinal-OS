@@ -321,7 +321,7 @@ def main():
     sys.path.insert(0,"/usr/local/lib/cardinal")
     from cardinal_dhcp import DHCP
     from cardinal_routing import Routing,LinuxRoutes,WAN,LinuxWAN,WANDiagnostics,DynamicWAN,DynamicLinux,DynamicTransit
-    from cardinal_firewall import Firewall,Nft
+    from cardinal_firewall import Firewall,Nft,Zones
     from cardinal_nat import NAT
     from cardinal_dns import DNS
     import signal
@@ -349,6 +349,7 @@ def main():
         finally:uplink.stop()
     dynamic.before_change=before_lease_change
     firewall=Firewall(engine,atomic,nat=nat,wan=wan)
+    zones=Zones(engine,atomic,dynamic)
     routing=Routing(engine,atomic,LinuxRoutes(command),forwarding_allowed=lambda:firewall.active or uplink.active)
     stopping=False
     def stop_signal(*_):
@@ -366,7 +367,7 @@ def main():
             dynamic.boot()
         firewall.boot()
         if uplink.saved:uplink.tick()
-        serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,grp,lambda:stopping)
+        serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,zones,grp,lambda:stopping)
     finally:
         try:
             try:dns.stop();dns.stop_probe()
@@ -379,7 +380,7 @@ def main():
             routing.stop()
             dhcp.runner.stop()
 
-def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,grp,stopping):
+def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,zones,grp,stopping):
     path=ROOT/"control.sock";path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as server:
         server.bind(str(path));os.chown(path,0,grp.getgrnam("cardinal-web").gr_gid);path.chmod(0o660)
@@ -398,7 +399,7 @@ def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,gr
             engine.publish()
             atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
             atomic(ROOT/"routing-status.json",{"updated":time.time(),**routing.status()},0o644)
-            atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status(),"dynamic_uplink_active":uplink.active},0o644)
+            atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status(),"dynamic_uplink_active":uplink.active,"zones":zones.status()},0o644)
             atomic(ROOT/"nat-status.json",{"updated":time.time(),**nat.status(firewall)},0o644)
             atomic(ROOT/"wan-status.json",{"updated":time.time(),**wan.status(),"diagnostic":diagnostics.status(),"dynamic":dynamic.status(),"uplink":uplink.status(),"dns":dns.status()},0o644)
             try:conn,_=server.accept()
@@ -413,7 +414,16 @@ def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,gr
                     if Path("/run/cardinal-update/network-maintenance").exists():raise ValueError("Firmware maintenance in progress")
                     op=req.get("action")
                     if diagnostics.proc is not None and op!="fw-disable":raise ValueError("Finish the WAN diagnostic before changing network services")
-                    if isinstance(op,str) and op.startswith("dns-"):
+                    if isinstance(op,str) and op.startswith("zone-"):
+                        if firewall.saved["enabled"] or firewall.active or uplink.saved or uplink.record or engine.state["pending"]:raise ValueError("Disable forwarding and finish interface trials before zone changes")
+                        if op=="zone-rule-add":
+                            if dynamic.saved or dynamic.record:raise ValueError("Remove dynamic WAN before static zone rule expansion")
+                            firewall.append_zone_rules(req,zones)
+                            reply={"ok":True,"message":firewall.message}
+                        else:
+                            zones.change(req)
+                            reply={"ok":True,"message":"Zone configuration saved; existing policies unchanged"}
+                    elif isinstance(op,str) and op.startswith("dns-"):
                         dns.change(req)
                         reply={"ok":True,"message":dns.message}
                     elif isinstance(op,str) and op.startswith("uplink-"):
@@ -462,6 +472,7 @@ def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,gr
                         routing.change(req)
                         reply={"ok":True,"message":routing.message}
                     else:
+                        if op=="release" and zones.depends(req.get("name")):raise ValueError("Remove custom zone membership before releasing interface")
                         if op=="release" and wan.depends(req.get("name")):raise ValueError("Remove WAN policy before releasing interface")
                         if op=="release" and nat.depends(req.get("name")):raise ValueError("Remove dependent NAT rules before releasing interface")
                         if op=="release" and firewall.depends(req.get("name")):raise ValueError("Remove dependent firewall rules before releasing interface")
@@ -483,7 +494,7 @@ def serve(engine,dhcp,routing,firewall,nat,wan,diagnostics,dynamic,uplink,dns,gr
                 engine.publish()
                 atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
                 atomic(ROOT/"routing-status.json",{"updated":time.time(),**routing.status()},0o644)
-                atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status(),"dynamic_uplink_active":uplink.active},0o644)
+                atomic(ROOT/"firewall-status.json",{"updated":time.time(),**firewall.status(),"dynamic_uplink_active":uplink.active,"zones":zones.status()},0o644)
                 atomic(ROOT/"nat-status.json",{"updated":time.time(),**nat.status(firewall)},0o644)
                 atomic(ROOT/"wan-status.json",{"updated":time.time(),**wan.status(),"diagnostic":diagnostics.status(),"dynamic":dynamic.status(),"uplink":uplink.status(),"dns":dns.status()},0o644)
                 try:conn.sendall(json.dumps(reply).encode()+b"\n")

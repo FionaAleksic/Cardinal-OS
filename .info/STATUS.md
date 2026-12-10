@@ -140,3 +140,6 @@ Dynamic outbound uplink implemented; 182 local tests passed. v0.1.25 workflow #3
 
 ## v0.1.27-dev
 DNS forwarding and WAN diagnostics implemented; 187 local tests passed. v0.1.26 workflow #35 succeeded. New Linux DNS packet test pending; no public Internet or Hyper-V deployment proven. Signed system CUP from 0.1.26-dev.
+
+## v0.1.28-dev
+Zone management and explicit static rule expansion implemented; 195 local tests passed. v0.1.27 workflow #36 succeeded. New Linux zone packet test pending. CUP base 0.1.27-dev; signing/release pending at preparation.

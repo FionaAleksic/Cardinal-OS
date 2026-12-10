@@ -245,6 +245,19 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             net.assert_not_called()
                             self.assertEqual(req("POST","/network/dns-save",dns,session)[0],303)
                             net.assert_called_once_with({"action":"dns-save","mode":"static","servers":["198.51.100.1","198.51.100.2"]})
+                            net.reset_mock()
+                            zone={"csrf":"bad","zone":"Office"}
+                            self.assertEqual(req("POST","/network/zone-add",zone,session)[0],403)
+                            zone["csrf"]=stored[1]
+                            self.assertEqual(req("POST","/network/zone-add",zone,session,"https://wrong.example")[0],403)
+                            net.assert_not_called()
+                            self.assertEqual(req("POST","/network/zone-add",zone,session)[0],303)
+                            net.assert_called_once_with({"action":"zone-add","zone":"Office"})
+                            net.reset_mock()
+                            rule={"csrf":stored[1],"source":"LAN","destination":"DMZ","src":"0.0.0.0/0","dst":"0.0.0.0/0","protocol":"tcp","port":"443","verdict":"allow","log":"no"}
+                            self.assertEqual(req("POST","/network/zone-rule-add",rule,session)[0],303)
+                            net.assert_called_once_with({"action":"zone-rule-add","source":"LAN","destination":"DMZ","src":"0.0.0.0/0","dst":"0.0.0.0/0","protocol":"tcp","port":"443","verdict":"allow","log":False})
+
 
 
 

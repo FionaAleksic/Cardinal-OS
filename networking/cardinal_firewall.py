@@ -200,6 +200,15 @@ class Firewall:
             raise
         self.saved=new
         self.message="Policy active" if self.active else "Policy saved; forwarding disabled"
+    def append_zone_rules(self,req,zones):
+        if self.saved["enabled"] or self.active or self.engine.state["pending"]:raise ValueError("Disable forwarding and finish interface trials first")
+        rules=zones.expand(req)
+        new=json.loads(json.dumps(self.saved))
+        if len(new["rules"])+len(rules)>LIMIT:raise ValueError("Zone expansion exceeds firewall rule limit")
+        new["rules"].extend({**r,"id":secrets.token_hex(6)} for r in rules)
+        self.validate(new)
+        self.atomic(self.path,new);self.saved=new
+        self.message=f"Saved {len(rules)} explicit interface rules; review before enabling"
     def depends(self,name):
         return any(r[k]["name"]==name for r in self.saved["rules"] for k in ("source","destination"))
     def status(self):
@@ -223,3 +232,84 @@ def compile_dynamic(c):
       " chain nat_post { type nat hook postrouting priority srcnat; policy accept;",
       f' iifname "{a}" oifname "{b}" meta iif @alive meta oif @alive ip saddr {net} counter masquerade',
       " }","}",""])
+
+
+BUILTIN_ZONES=("LAN","WAN","DMZ","OPT")
+ZONE_NAME=re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,30}\Z")
+ZONE_LIMIT=16
+
+class Zones:
+    """Exclusive logical membership; no kernel bridge or implicit permission."""
+    def __init__(self,engine,atomic,dynamic=None):
+        self.engine=engine;self.atomic=atomic;self.dynamic=dynamic
+        self.path=engine.persistent/"zones.json"
+        self.saved=json.loads(self.path.read_text()) if self.path.exists() else {}
+        self.validate(self.saved)
+    def validate(self,state):
+        if not isinstance(state,dict) or len(state)>ZONE_LIMIT:raise ValueError("Invalid zone storage")
+        names={x.casefold() for x in BUILTIN_ZONES};members=set()
+        for name,items in state.items():
+            if not isinstance(name,str) or not ZONE_NAME.fullmatch(name) or name.casefold() in names or not isinstance(items,list) or len(items)>32:raise ValueError("Invalid custom zone")
+            names.add(name.casefold())
+            for c in items:
+                if not isinstance(c,dict) or not isinstance(c.get("name"),str) or not NAME.fullmatch(c["name"]) or c.get("role") not in BUILTIN_ZONES or c["name"] in members:raise ValueError("Invalid or duplicate zone member")
+                members.add(c["name"])
+    def interfaces(self):
+        return {name:p["config"] for name,p in self.engine.state["committed"].items() if self.engine.desired.get(name)==p["config"]}
+    def groups(self):
+        interfaces=self.interfaces()
+        groups={name:[] for name in BUILTIN_ZONES}
+        assigned=set()
+        for name,items in sorted(self.saved.items()):
+            groups[name]=[]
+            for c in items:
+                key=c["name"];assigned.add(key)
+                groups[name].append({"config":c,"valid":interfaces.get(key)==c,"dynamic":False})
+        for key,c in sorted(interfaces.items()):
+            if key not in assigned:groups[c["role"]].append({"config":c,"valid":True,"dynamic":False})
+        if self.dynamic and self.dynamic.saved:
+            c=self.dynamic.saved
+            groups["WAN"].append({"config":{**c,"role":"WAN"},"valid":bool(self.dynamic.lease),"dynamic":True})
+        return groups
+    def depends(self,name):
+        return any(c["name"]==name for items in self.saved.values() for c in items)
+    def change(self,req):
+        op=req.get("action")
+        fields={"action","zone","name"} if op in ("zone-assign","zone-unassign") else {"action","zone"}
+        if set(req)!=fields:raise ValueError("Invalid zone request")
+        zone=req["zone"]
+        if not isinstance(zone,str) or not ZONE_NAME.fullmatch(zone):raise ValueError("Invalid zone name")
+        new=json.loads(json.dumps(self.saved))
+        if op=="zone-add":
+            if zone.casefold() in {x.casefold() for x in (*BUILTIN_ZONES,*new)} or len(new)>=ZONE_LIMIT:raise ValueError("Duplicate zone or limit reached")
+            new[zone]=[]
+        elif op=="zone-remove":
+            if zone not in new or new[zone]:raise ValueError("Remove members before deleting a custom zone")
+            del new[zone]
+        elif op=="zone-assign":
+            name=req["name"]
+            if zone not in new or not isinstance(name,str) or name not in self.interfaces():raise ValueError("Select a custom zone and confirmed static interface")
+            if self.depends(name):raise ValueError("Unassign the existing custom zone first")
+            c=self.interfaces()[name];self.engine.verify(c);new[zone].append(c)
+        elif op=="zone-unassign":
+            name=req["name"]
+            if zone not in new or not any(c["name"]==name for c in new[zone]):raise ValueError("Unknown custom zone member")
+            new[zone]=[c for c in new[zone] if c["name"]!=name]
+        else:raise ValueError("Unknown zone action")
+        self.validate(new);self.atomic(self.path,new);self.saved=new
+    def expand(self,req):
+        if set(req)!={"action","source","destination","src","dst","protocol","port","verdict","log"} or req["action"]!="zone-rule-add":raise ValueError("Invalid zone rule")
+        a,b=req["source"],req["destination"];groups=self.groups()
+        if not isinstance(a,str) or not isinstance(b,str) or a==b or a not in groups or b not in groups:raise ValueError("Select distinct zones")
+        if not groups[a] or not groups[b]:raise ValueError("Both zones need members")
+        for m in groups[a]+groups[b]:
+            if not m["valid"] or m["dynamic"]:raise ValueError("Zone rule expansion requires confirmed static interfaces only")
+            self.engine.verify(m["config"])
+        interfaces=self.interfaces();out=[]
+        for x in groups[a]:
+            for y in groups[b]:
+                r={**req,"action":"fw-add","source":x["config"]["name"],"destination":y["config"]["name"]}
+                out.append(normalize(r,interfaces))
+        return out
+    def status(self):
+        return {"groups":self.groups(),"custom":sorted(self.saved)}

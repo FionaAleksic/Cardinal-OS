@@ -57,6 +57,24 @@ try:
     # Check all supported protocol/action syntax too.
     n.install([{**rule,"protocol":"tcp","port":"80-81","verdict":"reject"},{**rule,"id":"bbbbbbbbbbbb","protocol":"udp","port":"53"}])
     print("Isolated nftables packet tests passed")
+    from networking.cardinal_firewall import Zones,Firewall
+    from networking.cardinal_interface import atomic
+    import tempfile
+    from types import SimpleNamespace
+    n.forward(False)
+    with tempfile.TemporaryDirectory() as tmp:
+        configs={"ra":{"name":"ra","role":"LAN"},"rb":{"name":"rb","role":"DMZ"}}
+        engine=SimpleNamespace(persistent=Path(tmp),desired=configs,state={"committed":{k:{"config":v} for k,v in configs.items()},"pending":None},verify=lambda c:None)
+        z=Zones(engine,atomic);fw=Firewall(engine,atomic,n)
+        z.change({"action":"zone-add","zone":"Office"})
+        z.change({"action":"zone-assign","zone":"Office","name":"ra"})
+        fw.append_zone_rules({**base,"action":"zone-rule-add","source":"Office","destination":"DMZ"},z)
+        assert not fw.saved["enabled"]
+        n.install(fw.saved["rules"]);n.refresh(indices);n.forward(True)
+        assert ping(0,"198.51.100.2")
+        assert not ping(1,"192.0.2.2")
+        n.forward(False)
+    print("Zone expansion and real nftables packet test passed")
     from networking.cardinal_nat import normalize as nat_normalize,compile_nat
     ifs={"ra":{"name":"ra","role":"LAN","address":"192.0.2.1/24"},"rb":{"name":"rb","role":"WAN","address":"198.51.100.1/24"}}
     src={"action":"nat-add","mode":"masquerade","lan":"ra","wan":"rb","network":"192.0.2.0/24"}

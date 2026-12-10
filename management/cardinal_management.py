@@ -897,6 +897,46 @@ def routing_panel(csrf):
 
 FIREWALL_PAGE="/ui?section=Configuration&group=Security+Policy&page=Policy+Control&tab=Policy"
 FIREWALL_STATE=Path("/run/cardinal-interface/firewall-status.json")
+ZONE_PAGE="/ui?section=Configuration&group=Object&page=Zone&tab=Zone"
+def zone_panel(csrf,policy=False):
+    e=lambda v:html.escape(str(v),quote=True)
+    try:
+        s=json.loads(FIREWALL_STATE.read_text())
+        if not 0<=time.time()-s["updated"]<20:raise ValueError("Stale status")
+        z=s["zones"];groups=z["groups"];custom=z["custom"];n=network_state()
+    except (OSError,ValueError,TypeError,KeyError):
+        return '<section class="panel"><h2>Network Zones</h2><p>Zone worker unavailable.</p></section>'
+    token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
+    def form(op,content,label):
+        return f'<form method="post" action="/network/zone-{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
+    def hidden(k,v):return f'<input type="hidden" name="{k}" value="{e(v)}">'
+    disabled=s["enabled"] or s["active"] or s.get("dynamic_uplink_active") or n["pending"]
+    if policy:
+        out='<section class="panel"><h2>Zone Rule Expansion</h2><p>Creates explicit static interface rules from current zone members. Rules are appended, not linked to future membership changes. Review rules before enabling. No dynamic WAN or same-zone expansion.</p>'
+        eligible=[k for k,items in groups.items() if items and all(m["valid"] and not m["dynamic"] for m in items)]
+        opts="".join(f'<option value="{e(k)}">{e(k)}</option>' for k in eligible)
+        if disabled or len(eligible)<2:return out+'<p>Disable forwarding and confirm two populated static zones first.</p></section>'
+        fields='<label>From zone <select name="source">'+opts+'</select></label><label>To zone <select name="destination">'+opts+'</select></label><label>Source IPv4 CIDR <input name="src" value="0.0.0.0/0" required></label><label>Destination IPv4 CIDR <input name="dst" value="0.0.0.0/0" required></label><label>Protocol <select name="protocol"><option>any</option><option>tcp</option><option>udp</option><option>icmp</option></select></label><label>Destination port/range <input name="port"></label><label>Action <select name="verdict"><option>deny</option><option>allow</option><option>reject</option></select></label><label>Log <select name="log"><option value="no">No</option><option value="yes">Yes</option></select></label>'
+        return out+form("rule-add",fields,"Append interface rules")+'</section>'
+    out='<section class="panel"><h2>Network Zones</h2><p>Standard zones follow confirmed interface roles. A custom zone overrides logical membership, not the role, IP, routing or firewall. No bridging or automatic access grants. Disable forwarding before editing.</p>'
+    for zone,members in groups.items():
+        out+='<h3>'+e(zone)+' ('+("Custom" if zone in custom else "Standard")+')</h3>'
+        if not members:out+='<p>No members</p>'
+        for m in members:
+            c=m["config"]
+            out+='<div>'+e(c["name"])+' / '+e(c.get("address","DHCP"))+' / '+e(c["role"])+(" - dynamic" if m["dynamic"] else "")+(" - confirmed" if m["valid"] else " - inactive or changed")
+            if zone in custom and not disabled:out+=form("unassign",hidden("zone",zone)+hidden("name",c["name"]),"Unassign")
+            out+='</div>'
+        if zone in custom and not members and not disabled:out+=form("remove",hidden("zone",zone),"Remove empty zone")
+    if not disabled:
+        out+=form("add",'<label>Custom zone name <input name="zone" maxlength="31" required></label>',"Add zone")
+        candidates=[m["config"] for k,items in groups.items() if k not in custom for m in items if m["valid"] and not m["dynamic"]]
+        if custom and candidates:
+            opts="".join(f'<option value="{e(k)}">{e(k)}</option>' for k in custom)
+            ports="".join(f'<option value="{e(c["name"])}">{e(c["name"]+" / "+c["role"])}</option>' for c in candidates)
+            out+=form("assign",'<label>Custom zone <select name="zone">'+opts+'</select></label><label>Interface <select name="name">'+ports+'</select></label>',"Assign interface")
+    return out+'<p><a href="'+e(FIREWALL_PAGE)+'">Security Policy</a></p></section>'
+
 def firewall_panel(csrf):
     e=lambda v:html.escape(str(v),quote=True)
     try:
@@ -1032,6 +1072,10 @@ class Handler(BaseHTTPRequestHandler):
             data=data.replace("<!--CARDINAL_DHCP_MONITOR-->",dhcp_panel(session[1],True),1)
         if profile=="bastion-f200" and "<!--CARDINAL_NAT-->" in data:
             data=data.replace("<!--CARDINAL_NAT-->",nat_panel(session[1]),1)
+        if profile=="bastion-f200" and "<!--CARDINAL_ZONE-->" in data:
+            data=data.replace("<!--CARDINAL_ZONE-->",zone_panel(session[1]),1)
+        if profile=="bastion-f200" and "<!--CARDINAL_ZONE_POLICY-->" in data:
+            data=data.replace("<!--CARDINAL_ZONE_POLICY-->",zone_panel(session[1],True),1)
         if profile=="bastion-f200" and "<!--CARDINAL_FIREWALL-->" in data:
             data=data.replace("<!--CARDINAL_FIREWALL-->",firewall_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_WAN_SUMMARY-->" in data:
@@ -1048,7 +1092,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router","/network/wan-save","/network/wan-remove","/network/wan-retry","/network/wan-probe","/network/wan-discover","/network/dynamic-save","/network/dynamic-reconnect","/network/dynamic-remove","/network/uplink-enable","/network/uplink-disable","/network/uplink-retry","/network/dns-save","/network/dns-disable","/network/dns-probe"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry","/network/route-add","/network/route-remove","/network/route-retry","/network/fw-add","/network/fw-remove","/network/fw-up","/network/fw-down","/network/fw-enable","/network/fw-disable","/network/fw-retry","/network/nat-add","/network/nat-remove","/network/dhcp-router","/network/wan-save","/network/wan-remove","/network/wan-retry","/network/wan-probe","/network/wan-discover","/network/dynamic-save","/network/dynamic-reconnect","/network/dynamic-remove","/network/uplink-enable","/network/uplink-disable","/network/uplink-retry","/network/dns-save","/network/dns-disable","/network/dns-probe","/network/zone-add","/network/zone-remove","/network/zone-assign","/network/zone-unassign","/network/zone-rule-add"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
@@ -1195,7 +1239,7 @@ class Handler(BaseHTTPRequestHandler):
             raw=self.rfile.read(size)
             if len(raw)!=size:raise ValueError("Incomplete request")
             vals=parse_qs(raw.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=9)
-            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","enabled"} if op=="dhcp-router" else {"lan","wan","gateway"} if op=="wan-save" else {"nic"} if op=="dynamic-save" else {"lan"} if op=="uplink-enable" else {"mode","servers"} if op=="dns-save" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"source","destination","src","dst","protocol","port","verdict","log"} if op=="fw-add" else {"id"} if op in ("fw-remove","fw-up","fw-down","nat-remove") else {"mode","lan","wan","network"}|({"protocol","external","target","internal"} if vals.get("mode")==["dnat"] else set()) if op=="nat-add" else set())
+            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else {"name","enabled"} if op=="dhcp-router" else {"lan","wan","gateway"} if op=="wan-save" else {"nic"} if op=="dynamic-save" else {"lan"} if op=="uplink-enable" else {"mode","servers"} if op=="dns-save" else {"name","destination","gateway","metric"} if op=="route-add" else {"destination"} if op=="route-remove" else {"zone"} if op in ("zone-add","zone-remove") else {"zone","name"} if op in ("zone-assign","zone-unassign") else {"source","destination","src","dst","protocol","port","verdict","log"} if op in ("fw-add","zone-rule-add") else {"id"} if op in ("fw-remove","fw-up","fw-down","nat-remove") else {"mode","lan","wan","network"}|({"protocol","external","target","internal"} if vals.get("mode")==["dnat"] else set()) if op=="nat-add" else set())
             if set(vals)!=expected or any(len(v)!=1 for v in vals.values()):raise ValueError("Invalid request fields")
             f={k:v[0] for k,v in vals.items()}
             if not hmac.compare_digest(f["csrf"].encode(),session[1].encode()):return self.respond(403,"Invalid session")
@@ -1220,7 +1264,10 @@ class Handler(BaseHTTPRequestHandler):
             elif op=="wan-save":req.update({k:f[k] for k in ("lan","wan","gateway")})
             elif op=="route-add":req.update(name=f["name"],destination=f["destination"],gateway=f["gateway"],metric=int(f["metric"]))
             elif op=="route-remove":req["destination"]=f["destination"]
-            elif op=="fw-add":
+            elif op in ("zone-add","zone-remove","zone-assign","zone-unassign"):
+                req.update(zone=f["zone"])
+                if "name" in f:req["name"]=f["name"]
+            elif op in ("fw-add","zone-rule-add"):
                 if f["log"] not in ("yes","no"):raise ValueError("Invalid logging option")
                 req.update({k:f[k] for k in ("source","destination","src","dst","protocol","port","verdict")},log=f["log"]=="yes")
             elif op in ("fw-remove","fw-up","fw-down","nat-remove"):req["id"]=f["id"]
@@ -1231,7 +1278,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError,KeyError,UnicodeError) as exc:
             return self.respond(400,'<p>'+html.escape(str(exc))+'</p><a href="'+html.escape(NETWORK_PAGE,quote=True)+'">Return to Ethernet</a>')
         except OSError:return self.respond(503,"Network worker unavailable")
-        return self.respond(303,location=NAT_PAGE if op.startswith("nat-") else FIREWALL_PAGE if op.startswith("fw-") else ROUTING_PAGE if op.startswith(("route-","wan-","dynamic-","uplink-","dns-")) else NETWORK_PAGE)
+        return self.respond(303,location=NAT_PAGE if op.startswith("nat-") else FIREWALL_PAGE if op.startswith("fw-") or op=="zone-rule-add" else ZONE_PAGE if op.startswith("zone-") else ROUTING_PAGE if op.startswith(("route-","wan-","dynamic-","uplink-","dns-")) else NETWORK_PAGE)
 
     def log_message(self,fmt,*args): pass
 

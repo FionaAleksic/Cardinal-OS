@@ -151,3 +151,7 @@
 ## BASTION F 200 v0.1.27-dev
 - LAN-only experimental UDP/TCP DNS forwarder with automatic DHCP or manual on-link WAN servers, privilege drop, bounded requests and heartbeat expiry.
 - WAN gateway diagnostics, dashboard dynamic WAN/DNS status and cumulative traffic counters. Signed system CUP from 0.1.26-dev; no DNS cache or off-link resolver support.
+
+## BASTION F 200 v0.1.28-dev
+- Persistent standard/custom network zones, exclusive static interface membership, dynamic WAN status, explicit static zone rule expansion with atomic limit checks.
+- Existing firewall format retained. Zone changes do not modify generated rules; live zone policy and object integration deferred.
