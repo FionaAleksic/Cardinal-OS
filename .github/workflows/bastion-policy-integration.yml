@@ -1,0 +1,29 @@
+name: BASTION policy integration
+on:
+  push:
+    branches:
+      - 'feature/bastion-f200-v*-policy'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  policy:
+    if: github.event_name == 'push' || startsWith(github.ref, 'refs/heads/feature/bastion-f200-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify IPv4 policy and NAT in a disposable Debian 13 namespace
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --privileged -v "$PWD:/src:ro" debian:13 bash -ec '
+            export DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1
+            printf "#!/bin/sh\nexit 101\n" > /usr/sbin/policy-rc.d
+            chmod 755 /usr/sbin/policy-rc.d
+            apt-get update
+            apt-get install -y --no-install-recommends python3 iproute2 nftables iputils-ping
+            unshare --net python3 /src/tests/verify_firewall.py
+          '
