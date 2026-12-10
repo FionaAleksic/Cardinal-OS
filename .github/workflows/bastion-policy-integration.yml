@@ -27,3 +27,51 @@ jobs:
             apt-get install -y --no-install-recommends python3 iproute2 nftables iputils-ping
             unshare --net python3 /src/tests/verify_firewall.py
           '
+  candidate-iso:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/bastion-f200-v0130-policy')
+    needs: policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build lab ISO without signing or publishing a release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(tr -d '\r\n' < VERSION)" = '0.1.30-dev'
+          test "$(tr -d '\r\n' < PROFILE)" = 'bastion-f200'
+          test -f updates/iso-only
+          mkdir -p build/output
+          docker run --rm --privileged -v "$PWD:/src" debian:13 bash -ec '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends live-build debootstrap xorriso ca-certificates debian-archive-keyring wget rsync cpio file python3-pil fonts-dejavu-core squashfs-tools
+            printf "#!/bin/sh\nexit 101\n" > /usr/sbin/policy-rc.d
+            chmod 755 /usr/sbin/policy-rc.d
+            apt-get install -y --no-install-recommends kea-dhcp4-server iproute2 nftables iputils-ping dhcpcd-base
+            bash /src/build/iso-builder/build.sh
+          ' 2>&1 | tee build/output/ci-candidate.log
+          cd build/output
+          sha256sum -c SHA256SUMS
+          grep -Eq 'El Torito boot img.*BIOS' boot-report.txt
+          grep -Eq 'El Torito boot img.*UEFI' boot-report.txt
+      - name: Upload private lab artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bastion-f200-v0.1.30-dev-lab-iso
+          path: |
+            build/output/*.iso
+            build/output/SHA256SUMS
+            build/output/boot-report.txt
+          retention-days: 7
+          if-no-files-found: error
+      - name: Preserve build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bastion-f200-v0.1.30-dev-lab-build-logs
+          path: build/output/ci-candidate.log
+          retention-days: 7
+          if-no-files-found: ignore
