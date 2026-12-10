@@ -176,6 +176,15 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             v={**f,"vid":"100","address":"198.51.100.1/24"}
                             self.assertEqual(req("POST","/network/vlan",v,session)[0],303)
                             net.assert_called_once_with({"action":"vlan","name":"cvlan100","parent":"eth1","vlan_id":100,"mac":"00:11:22:33:44:55","role":"LAN","address":"198.51.100.1/24","mtu":1500})
+                            net.reset_mock()
+                            pool={"csrf":"bad","name":"eth1","start":"192.0.2.100","end":"192.0.2.150","lease":"3600","dns":""}
+                            self.assertEqual(req("POST","/network/dhcp-save",pool,session)[0],403)
+                            pool["csrf"]=stored[1]
+                            self.assertEqual(req("POST","/network/dhcp-save",pool,session,"https://wrong.example")[0],403)
+                            net.assert_not_called()
+                            self.assertEqual(req("POST","/network/dhcp-save",pool,session)[0],303)
+                            net.assert_called_once_with({"action":"dhcp-save","name":"eth1","start":"192.0.2.100","end":"192.0.2.150","lease":3600,"dns":[]})
+
 
 
 

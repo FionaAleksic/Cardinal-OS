@@ -110,3 +110,6 @@ First restricted live interface transactions. No forwarding, DHCP, gateway or pe
 
 ## v0.1.17-dev
 Persistent static IPv4 and 802.1Q VLAN trials on confirmed non-management parents. Linux/Hyper-V practical testing pending. New ISO required; no CUP.
+
+## v0.1.18-dev
+Kea DHCPv4 pool and reservation management implemented for isolated LAN/DMZ. No forwarding or gateway option. ISO-only migration, practical DHCP testing pending.

@@ -724,6 +724,50 @@ def network_panel(csrf):
         if any(n not in managed for n in saved):action+=form("retry","","Retry saved interfaces")
     return '<section class="panel"><h2>Runtime Interface Management</h2><p>'+e(state["message"])+'</p><p><a href="'+e(NETWORK_PAGE)+'">Refresh runtime status</a></p><p>Confirmed settings are restored at boot on installed systems; live storage is volatile. Port numbers are saved by MAC; NIC name and MAC must match at boot. Roles are labels only. No gateway, DHCP, routing, firewall or forwarding is enabled. Management NIC cannot be changed here.</p><table><thead><tr><th>Port</th><th>NIC</th><th>MAC</th><th>Role</th><th>Link</th><th>Address</th><th>MTU</th><th>Action</th></tr></thead><tbody>'+(''.join(rows) or '<tr><td colspan="8">Inventory unavailable</td></tr>')+'</tbody></table>'+action+'</section>'
 
+
+DHCP_STATE=Path("/run/cardinal-interface/dhcp-status.json")
+DHCP_MONITOR="/ui?section=Monitor&group=Network+Status&page=DHCP+Table&tab=DHCP+Table"
+
+def dhcp_state():
+    s=json.loads(DHCP_STATE.read_text())
+    if not 0<=time.time()-s["updated"]<30:raise ValueError("DHCP status stale")
+    return s
+
+def dhcp_panel(csrf,monitor=False):
+    e=lambda v:html.escape(str(v),quote=True)
+    try:s=dhcp_state()
+    except (OSError,ValueError,TypeError,KeyError):
+        return '<section class="panel"><h2>DHCPv4</h2><p>DHCP worker unavailable.</p></section>'
+    if monitor:
+        rows="".join(f'<tr><td>{e(r["interface"])}</td><td>{e(r["address"])}</td><td>{e(r["mac"])}</td><td>{e(time.strftime("%Y-%m-%d %H:%M:%S UTC",time.gmtime(r["expires"])))}</td></tr>' for r in s["leases"])
+        return '<section class="panel"><h2>DHCP Table</h2><p>'+e(s["message"])+'</p><p>Unexpired leases from Kea CSV; maximum 4096 entries. Process status does not verify client connectivity.</p><a href="'+e(DHCP_MONITOR)+'">Refresh</a><table><thead><tr><th>Interface</th><th>IPv4</th><th>MAC</th><th>Expires</th></tr></thead><tbody>'+(rows or '<tr><td colspan="4">No active leases reported</td></tr>')+'</tbody></table></section>'
+    token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
+    def form(op,content,label):
+        return f'<form method="post" action="/network/dhcp-{op}">{token}{content}<button type="submit">{e(label)}</button></form>'
+    def hidden(name,value):return f'<input type="hidden" name="{name}" value="{e(value)}">'
+    def field(name,label,value="",extra=""):
+        return f'<label>{e(label)} <input name="{name}" value="{e(value)}" {extra}></label>'
+    def fields(p):
+        return field("start","Pool start",p.get("start",""),"required")+field("end","Pool end",p.get("end",""),"required")+field("lease","Lease seconds",p.get("lease",3600),'type="number" min="60" max="604800" required')+field("dns","DNS (comma separated)",", ".join(p.get("dns",[])))
+    out='<section class="panel"><h2>DHCP Server (IPv4)</h2><p>'+e(s["message"])+'</p><p>Kea process: '+("running" if s["running"] else "stopped")+'</p><p>Enable only on isolated lab networks without another DHCP server. No router option is advertised; forwarding remains disabled. Pool changes restart Kea. Remove a pool before releasing its interface.</p><p><a href="'+e(DHCP_MONITOR)+'">DHCP Lease Monitor</a></p>'
+    saved={p["name"] for p in s["pools"]}
+    for p in s["pools"]:
+        name=p["name"]
+        out+='<h3>'+e(name)+" / "+e(p["identity"]["address"])+'</h3><p>'+("Configured process active" if name in s["active"] else "Saved / inactive")+'</p>'+form("save",hidden("name",name)+fields(p),"Save pool")+form("remove",hidden("name",name),"Remove pool")
+        out+='<h4>MAC Reservations (outside dynamic pool)</h4>'
+        for mac,a in sorted(p["reservations"].items()):
+            out+='<div>'+e(mac)+" → "+e(a)+form("unreserve",hidden("name",name)+hidden("mac",mac),"Remove reservation")+'</div>'
+        out+=form("reserve",hidden("name",name)+field("mac","Client MAC","","required")+field("address","Reserved IPv4","","required"),"Save reservation")
+    try:
+        n=network_state()
+        eligible=[c for c in n["committed"] if c["role"] in ("LAN","DMZ") and c["name"] not in saved]
+    except (OSError,ValueError,KeyError,TypeError):eligible=[]
+    if eligible:
+        opts="".join(f'<option value="{e(c["name"])}">{e(c["name"]+" / "+c["address"])}</option>' for c in eligible)
+        out+='<h3>Add DHCP pool</h3>'+form("save",'<label>Confirmed interface <select name="name">'+opts+'</select></label>'+fields({}),"Enable DHCP pool")
+    else:out+='<p>No additional confirmed LAN/DMZ ports available.</p>'
+    return out+form("retry","","Retry saved DHCP configuration")+'</section>'
+
 class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         return ipaddress.IPv4Address(self.client_address[0]) in self.server.network and self.headers.get("Host")==f"{self.server.server_address[0]}:{PORT}"
@@ -791,6 +835,10 @@ class Handler(BaseHTTPRequestHandler):
             data=data.replace("<!--CARDINAL_FIRMWARE-->",update_panel(args[0],session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_CONFIG-->" in data:
             data=data.replace("<!--CARDINAL_CONFIG-->",config_panel(session[1]),1)
+        if profile=="bastion-f200" and "<!--CARDINAL_DHCP-->" in data:
+            data=data.replace("<!--CARDINAL_DHCP-->",dhcp_panel(session[1]),1)
+        if profile=="bastion-f200" and "<!--CARDINAL_DHCP_MONITOR-->" in data:
+            data=data.replace("<!--CARDINAL_DHCP_MONITOR-->",dhcp_panel(session[1],True),1)
         if profile=="bastion-f200" and "<!--CARDINAL_NETWORK-->" in data:
             data=data.replace("<!--CARDINAL_NETWORK-->",network_panel(session[1]),1)
         if profile=="bastion-f200" and "<!--CARDINAL_DRAFT-->" in data:
@@ -801,7 +849,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback","/config/upload","/config/select","/config/backup","/config/delete","/config/edit","/config/object-new","/config/object-add","/config/object-members","/config/object-remove","/network/apply","/network/commit","/network/rollback","/network/release","/network/vlan","/network/retry","/network/dhcp-save","/network/dhcp-remove","/network/dhcp-reserve","/network/dhcp-unreserve","/network/dhcp-retry"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
         if self.path.startswith("/update/"): return self.do_update()
@@ -947,8 +995,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<size<=4096:raise ValueError("Invalid request size")
             raw=self.rfile.read(size)
             if len(raw)!=size:raise ValueError("Incomplete request")
-            vals=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=6)
-            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op=="release" else set())
+            vals=parse_qs(raw.decode(),strict_parsing=True,keep_blank_values=True,max_num_fields=6)
+            expected={"csrf"}|({"nic","role","address","mtu"} if op=="apply" else {"nic","role","address","mtu","vid"} if op=="vlan" else {"name"} if op in ("release","dhcp-remove") else {"name","start","end","lease","dns"} if op=="dhcp-save" else {"name","mac","address"} if op=="dhcp-reserve" else {"name","mac"} if op=="dhcp-unreserve" else set())
             if set(vals)!=expected or any(len(v)!=1 for v in vals.values()):raise ValueError("Invalid request fields")
             f={k:v[0] for k,v in vals.items()}
             if not hmac.compare_digest(f["csrf"].encode(),session[1].encode()):return self.respond(403,"Invalid session")
@@ -958,7 +1006,11 @@ class Handler(BaseHTTPRequestHandler):
                 req.update(name=n,mac=m,role=f["role"],address=f["address"],mtu=int(f["mtu"]))
                 if op=="vlan":
                     vid=int(f["vid"]);req.update(parent=n,name=f"cvlan{vid}",vlan_id=vid)
-            elif op=="release":req["name"]=f["name"]
+            elif op in ("release","dhcp-remove"):req["name"]=f["name"]
+            elif op=="dhcp-save":req.update(name=f["name"],start=f["start"],end=f["end"],lease=int(f["lease"]),dns=[x.strip() for x in f["dns"].split(",") if x.strip()])
+            elif op in ("dhcp-reserve","dhcp-unreserve"):
+                req.update(name=f["name"],mac=f["mac"].lower())
+                if op=="dhcp-reserve":req["address"]=f["address"]
             network_request(req)
         except (ValueError,TypeError,KeyError,UnicodeError) as exc:
             return self.respond(400,'<p>'+html.escape(str(exc))+'</p><a href="'+html.escape(NETWORK_PAGE,quote=True)+'">Return to Ethernet</a>')

@@ -109,3 +109,7 @@
 ## BASTION F 200 v0.1.17-dev
 - Persistent confirmed Ethernet and VLAN settings, boot replay with validation, stable MAC port numbers, VLAN parent dependency and retry/remove saved configuration.
 - ISO-only migration; DHCP WAN, gateway, bridge and trunk deferred.
+
+## BASTION F 200 v0.1.18-dev
+- Explicit Kea DHCPv4 scopes, DNS options, lease duration, MAC reservations and DHCP table on confirmed LAN/DMZ Ethernet/VLAN interfaces.
+- Persistent settings, safe stop/retry, protected interface release. ISO-only; WAN DHCP, gateway and relay deferred.

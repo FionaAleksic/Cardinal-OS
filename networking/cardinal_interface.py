@@ -317,6 +317,9 @@ def read_exact(conn,n):
 
 def main():
     import grp
+    import sys
+    sys.path.insert(0,"/usr/local/lib/cardinal")
+    from cardinal_dhcp import DHCP
     engine=Engine(ROOT,Linux(),persistent=PERSIST)
     # Management DHCP may settle shortly after the bootstrap unit exits.
     if engine.desired and not engine.state["pending"]:
@@ -327,6 +330,8 @@ def main():
             time.sleep(1)
     try:engine.recover()
     except Exception:engine.message="Pending recovery failed; local console required"
+    dhcp=DHCP(engine,atomic)
+    dhcp.boot()
     path=ROOT/"control.sock";path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as server:
         server.bind(str(path));os.chown(path,0,grp.getgrnam("cardinal-web").gr_gid);path.chmod(0o660)
@@ -334,7 +339,9 @@ def main():
         while True:
             try:engine.tick()
             except Exception:engine.message="Automatic rollback failed; local console required"
+            dhcp.tick()
             engine.publish()
+            atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
             try:conn,_=server.accept()
             except socket.timeout:continue
             with conn:
@@ -344,12 +351,20 @@ def main():
                     if not 1<=n<=4096:raise ValueError("Invalid request size")
                     req=json.loads(read_exact(conn,n))
                     if not isinstance(req,dict):raise ValueError("Invalid request")
-                    engine.act(req)
-                    reply={"ok":True,"message":engine.message}
+                    op=req.get("action")
+                    if isinstance(op,str) and op.startswith("dhcp-"):
+                        dhcp.change(req)
+                        reply={"ok":True,"message":dhcp.message}
+                    else:
+                        if op=="release" and req.get("name") in dhcp.pools:raise ValueError("Remove DHCP pool before releasing interface")
+                        engine.act(req)
+                        reply={"ok":True,"message":engine.message}
                 except (ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError) as exc:
                     reply={"ok":False,"message":str(exc)[:240]}
                     engine.message=reply["message"]
+                dhcp.tick()
                 engine.publish()
+                atomic(ROOT/"dhcp-status.json",{"updated":time.time(),**dhcp.status()},0o644)
                 try:conn.sendall(json.dumps(reply).encode()+b"\n")
                 except OSError:pass
 
