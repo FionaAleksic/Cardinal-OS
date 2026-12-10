@@ -1,0 +1,15 @@
+[Unit]
+Description=CARDINAL management-only OpenSSH
+After=network.target cardinal-network-bootstrap.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cardinal-ssh
+RuntimeDirectory=sshd cardinal-ssh
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

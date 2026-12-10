@@ -26,6 +26,8 @@ install -Dm755 "$repo/networking/cardinal_network.py" config/includes.chroot/usr
 install -Dm644 "$repo/networking/cardinal_network.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_network.py
 install -Dm755 "$repo/cli/cardinal_console.py" config/includes.chroot/usr/local/bin/cardinal-console
 install -Dm755 "$repo/management/cardinal_management.py" config/includes.chroot/usr/local/bin/cardinal-management
+install -Dm644 "$repo/management/cardinal_management.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_management.py
+install -Dm755 "$repo/management/cardinal_ssh.py" config/includes.chroot/usr/local/bin/cardinal-ssh
 for asset in cardinal_auth.py cardinal_login.py; do
   install -Dm644 "$repo/management/$asset" "config/includes.chroot/usr/local/lib/cardinal/$asset"
 done
@@ -125,12 +127,20 @@ unsquashfs -cat "$squash" usr/local/bin/cardinal-status-banner | cmp - "$repo/ma
 unsquashfs -cat "$squash" usr/share/grub/themes/cardinal/theme.txt | cmp - "$repo/branding/installed-grub-theme.txt"
 unsquashfs -cat "$squash" usr/local/bin/cardinal-provision | cmp - "$repo/management/cardinal_provision.py"
 unsquashfs -cat "$squash" usr/local/lib/cardinal/cardinal_provision.py | cmp - "$repo/management/cardinal_provision.py"
-for rel in etc/systemd/system/cardinal-network-bootstrap.service etc/default/grub.d/91-cardinal-theme.cfg etc/systemd/system/cardinal-web.service etc/systemd/system/cardinal-banner.service etc/systemd/system/cardinal-banner.timer etc/profile.d/91-cardinal-status.sh; do
+unsquashfs -cat "$squash" usr/local/bin/cardinal-ssh | cmp - "$repo/management/cardinal_ssh.py"
+unsquashfs -cat "$squash" usr/local/lib/cardinal/cardinal_management.py | cmp - "$repo/management/cardinal_management.py"
+for rel in etc/cardinal/sshd_config etc/systemd/system/cardinal-ssh.service etc/systemd/system/cardinal-network-bootstrap.service etc/default/grub.d/91-cardinal-theme.cfg etc/systemd/system/cardinal-web.service etc/systemd/system/cardinal-banner.service etc/systemd/system/cardinal-banner.timer etc/profile.d/91-cardinal-status.sh; do
   unsquashfs -cat "$squash" "$rel" | cmp - "config/includes.chroot/$rel"
 done
 unsquashfs -cat "$squash" usr/share/grub/themes/cardinal/background.png | cmp - "$work/verify/grub.png"
 unsquashfs -ll "$squash" > "$work/verify/squash-files.txt"
 grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-network-bootstrap.service ->' "$work/verify/squash-files.txt"
+grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-ssh.service ->' "$work/verify/squash-files.txt"
+grep -F 'etc/systemd/system/ssh.service -> /dev/null' "$work/verify/squash-files.txt"
+grep -F 'etc/systemd/system/ssh.socket -> /dev/null' "$work/verify/squash-files.txt"
+if grep -Eq 'squashfs-root/etc/ssh/ssh_host_.*_key([[:space:]]|$)' "$work/verify/squash-files.txt"; then
+  echo 'Unexpected bundled SSH host key' >&2; exit 1
+fi
 grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-web.service ->' "$work/verify/squash-files.txt"
 grep -F 'etc/systemd/system/timers.target.wants/cardinal-banner.timer ->' "$work/verify/squash-files.txt"
 grep -F 'etc/issue.d/90-cardinal.issue -> /run/cardinal-console/status.issue' "$work/verify/squash-files.txt"

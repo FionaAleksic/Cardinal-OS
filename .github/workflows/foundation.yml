@@ -72,6 +72,7 @@ jobs:
           grep -Eq '^ifupdown[[:space:]]' cardinal-amd64.packages
           grep -Eq '^dhcpcd-base[[:space:]]' cardinal-amd64.packages
           grep -Eq '^openssl[[:space:]]' cardinal-amd64.packages
+          grep -Eq '^openssh-server[[:space:]]' cardinal-amd64.packages
       - name: Upload development ISO
         uses: actions/upload-artifact@v4
         with:
@@ -138,6 +139,7 @@ jobs:
           grep -Eq '^ifupdown[[:space:]]' cardinal-amd64.packages
           grep -Eq '^dhcpcd-base[[:space:]]' cardinal-amd64.packages
           grep -Eq '^openssl[[:space:]]' cardinal-amd64.packages
+          grep -Eq '^openssh-server[[:space:]]' cardinal-amd64.packages
           test -s "$iso"
           test "$(stat -c %s "$iso")" -lt 2147483648
           if gh release view "$tag" >/dev/null 2>&1; then
@@ -146,7 +148,7 @@ jobs:
           fi
           gh release create "$tag" --target "$BUILD_SHA" --draft --prerelease \
             --title "$product v$version - Development Preview" \
-            --notes "Profile: $profile. Source commit: $BUILD_SHA. Development preview for isolated labs only; authenticated read-only HTTPS management for BASTION F 200. See .info/STATUS.md and .info/CHANGELOG.md at the release commit. ISO checksums and build verification reports attached; runtime testing is separate."
+            --notes "Profile: $profile. Source commit: $BUILD_SHA. Development preview for isolated labs only; authenticated HTTPS and management-only SSH with user-chosen credentials for BASTION F 200. See .info/STATUS.md and .info/CHANGELOG.md at the release commit. ISO checksums and build verification reports attached; runtime testing is separate."
           gh release upload "$tag" "$iso" SHA256SUMS boot-report.txt cardinal-amd64.packages VERSION PROFILE RELEASE_TAG ISO_NAME boot-preview.png installer-banner.png installer-report.txt management-report.txt
           gh release edit "$tag" --draft=false --prerelease
           gh release view "$tag" --json url,isPrerelease,isDraft,assets

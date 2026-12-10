@@ -83,6 +83,7 @@ class HTTPSIntegrationTest(unittest.TestCase):
                 def challenge():
                     code,h,b=req("GET","/login")
                     self.assertEqual(code,200)
+                    self.assertEqual(h["Referrer-Policy"],"same-origin")
                     return h["Set-Cookie"].split(";")[0],re.search(r'name="csrf" value="([^"]+)"',b).group(1)
                 try:
                     self.assertEqual(req("GET","/api/v1/status")[0],303)

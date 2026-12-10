@@ -81,3 +81,7 @@
 - HTTPS-only management on 8443, per-device self-signed certificate and separate local admin credential, salted PBKDF2-SHA256.
 - Login/logout, bounded 30-minute sessions, secure cookies, CSRF and login throttling, authenticated read-only status API.
 - Live and installed payload; no bundled credentials. Installed first boot requires local auth-setup.
+
+## BASTION F 200 v0.1.11-dev
+- Same-origin referrer policy fixes browser login/logout without weakening CSRF checks.
+- OpenSSH management listener on approved NIC and local subnet, default wildcard service masked. Installer/live common password for web admin and Linux root; no factory password. Runtime-generated host keys.

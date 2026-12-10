@@ -89,3 +89,6 @@ First profile-specific read-only web workspace based on visual review of selecte
 
 ## v0.1.10-dev
 Authentication helpers isolated for future upstream integration. No default password, no plaintext listener, no writable network API. First boot certificate uses current management IP, DHCP changes can require a new certificate; browser trust is manual. Actual Hyper-V runtime test pending.
+
+## v0.1.11-dev
+Login origin fix and management-bound SSH. User requested root SSH using setup web password. Require at least 12 characters, no fixed friend password. Installer prompts after LAN selection; live first-run existing auth wizard. Changes to Linux root password by design. Actual installation, SSH and browser runtime tests pending. Update system deferred.

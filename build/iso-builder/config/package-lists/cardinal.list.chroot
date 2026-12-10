@@ -20,3 +20,5 @@ ifupdown
 dhcpcd-base
 
 openssl
+
+openssh-server

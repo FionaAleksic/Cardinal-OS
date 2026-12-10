@@ -108,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
         headers={"Content-Type":kind,"Content-Length":str(len(payload)),
                  "Cache-Control":"no-store","X-Content-Type-Options":"nosniff",
                  "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-                 "Referrer-Policy":"no-referrer"}
+                 "Referrer-Policy":"same-origin"}
         if cookie: headers["Set-Cookie"]=cookie
         if location: headers["Location"]=location
         for k,v in headers.items(): self.send_header(k,v)
@@ -256,41 +256,53 @@ def serve():
             publish(iface,addr,"listening")
             server.handle_request()
 
-def initialize_auth():
+def initialize_auth(password=None):
     import grp
-    if not sys.stdin.isatty():
+    if password is None and not sys.stdin.isatty():
         raise ValueError("Local interactive terminal required")
     root=auth.ROOT
     group=grp.getgrnam("cardinal-web").gr_gid
-    print("Web administrator: admin (separate from Linux root)")
-    if (root/"credentials.json").exists() and input("Reset existing web password and sessions? [y/N]: ").lower()!="y":
-        return False
-    password=getpass.getpass("New web password (at least 12 characters): ")
-    if password!=getpass.getpass("Repeat password: "):
-        raise ValueError("Passwords do not match")
+    print("Web administrator: admin; SSH and local Linux administrator: root (same password)")
+    if password is None:
+        if (root/"credentials.json").exists() and input("Reset web and root password and sessions? [y/N]: ").lower()!="y":
+            return False
+        password=getpass.getpass("New administrator password (at least 12 characters): ")
+        if password!=getpass.getpass("Repeat password: "):
+            raise ValueError("Passwords do not match")
+    if any(c in password for c in ("\n","\r","\0",":")):
+        raise ValueError("Password must not contain line breaks, NUL or colon")
     entry=auth.record(password)
     root.mkdir(mode=0o750,parents=True,exist_ok=True)
     os.chown(root,0,group);root.chmod(0o750)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         tmp=Path(tmp)
         if not (root/"server.key").exists() or not (root/"server.crt").exists():
-            iface=selected_interface()
-            ips=addresses(iface) if iface else []
+            try:
+                iface=selected_interface()
+                ips=addresses(iface) if iface else []
+            except (OSError,ValueError,subprocess.SubprocessError):
+                ips=[]
             san="DNS:cardinal"
             for addr in ips: san+=",IP:"+str(addr.ip)
             subprocess.run(["openssl","req","-x509","-newkey","rsa:3072","-sha256","-nodes","-days","365","-subj","/CN=CARDINAL","-addext","subjectAltName="+san,"-keyout",str(tmp/"server.key"),"-out",str(tmp/"server.crt")],check=True,timeout=60,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             for name in ("server.key","server.crt"):
                 f=tmp/name;os.chown(f,0,group);f.chmod(0o640);f.replace(root/name)
+        # Do not keep SSH enabled across a failed password reconfiguration.
+        (root/"ssh-enabled").unlink(missing_ok=True)
+        # chpasswd reads only from stdin; no secret in command arguments or logs.
+        subprocess.run(["chpasswd"],input="root:"+password+"\n",text=True,check=True,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         f=tmp/"credentials.json"
         f.write_text(json.dumps(entry),encoding="ascii")
         os.chown(f,0,group);f.chmod(0o640);f.replace(root/f.name)
+        marker=tmp/"ssh-enabled"
+        marker.touch();marker.chmod(0o600);marker.replace(root/marker.name)
     print("Verify the self-signed certificate fingerprint on this local console:")
     subprocess.run(["openssl","x509","-in",str(root/"server.crt"),"-noout","-fingerprint","-sha256"],check=True)
     return True
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=["serve","setup","select","disable","interfaces","auth-setup"])
+    parser.add_argument("command",choices=["serve","setup","select","disable","interfaces","auth-setup","auth-install"])
     parser.add_argument("interface",nargs="?")
     args = parser.parse_args()
     if args.command == "serve":
@@ -300,11 +312,18 @@ def main():
     else:
         if os.geteuid() != 0:
             parser.error("Run as root or with sudo")
-        import sys
         sys.path.insert(0,"/usr/local/lib/cardinal")
         import cardinal_provision as provision
         try:
-            if args.command == "auth-setup":
+            if args.command == "auth-install":
+                if sys.stdin.isatty():
+                    parser.error("Installer input required")
+                password=sys.stdin.read(1024)
+                if not password.endswith("\n"):
+                    raise ValueError("Incomplete installer password")
+                initialize_auth(password[:-1])
+                return
+            elif args.command == "auth-setup":
                 if not initialize_auth(): return
             elif args.command == "setup":
                 if not provision.setup():
@@ -319,13 +338,14 @@ def main():
                     return
                 provision.provision(name,links[name],"dhcp")
             else:
-                # Disable the web listener without deleting the user's IP setup.
+                # Disable both listeners without deleting the user's IP setup.
                 CONFIG.unlink(missing_ok=True)
             if args.command in ("setup","select"):
                 subprocess.run(["systemctl","restart","cardinal-network-bootstrap.service"],check=False)
         except (ValueError,OSError,EOFError,subprocess.SubprocessError) as exc:
             parser.exit(2,f"Management setup failed: {exc}\n")
         subprocess.run(["systemctl","restart","cardinal-web.service"],check=True)
+        subprocess.run(["systemctl","restart","cardinal-ssh.service"],check=True)
         subprocess.run(["systemctl","start","cardinal-banner.service"],check=False)
         print("Management selection updated; check console for current listener.")
 

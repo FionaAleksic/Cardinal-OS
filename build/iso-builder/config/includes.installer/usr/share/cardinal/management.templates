@@ -20,9 +20,27 @@ Type: boolean
 Default: false
 Description: Enable CARDINAL web management on ${interface}?
  Only confirm for a trusted isolated lab LAN. This version offers a
- read-only HTTPS dashboard. Set the web administrator password locally after boot.
+ read-only HTTPS dashboard and root SSH access on the selected LAN.
 
 Template: cardinal/management/error
 Type: error
 Description: CARDINAL management configuration was not saved.
  Finish installation and run cardinal-management setup locally to retry.
+
+Template: cardinal/management/password
+Type: password
+Description: CARDINAL administrator password:
+ Set one password for web user admin and SSH/local user root. This replaces
+ any previous Linux root password. Use 12 to 256 characters; no colon or
+ line breaks. No factory password is provided.
+
+Template: cardinal/management/password-again
+Type: password
+Description: Confirm CARDINAL administrator password:
+ Enter the same password again.
+
+Template: cardinal/management/password-error
+Type: error
+Description: CARDINAL administrator setup failed.
+ Passwords must match and meet the requirements. If setup repeatedly
+ fails, go back and run cardinal-management auth-setup after boot.

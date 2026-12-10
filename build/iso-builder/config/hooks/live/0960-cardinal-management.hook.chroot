@@ -3,4 +3,6 @@ set -eu
 systemd-sysusers /usr/lib/sysusers.d/cardinal-web.conf
 mkdir -p /etc/issue.d
 ln -sfn /run/cardinal-console/status.issue /etc/issue.d/90-cardinal.issue
-systemctl enable cardinal-web.service cardinal-banner.timer cardinal-network-bootstrap.service
+systemctl enable cardinal-web.service cardinal-banner.timer cardinal-network-bootstrap.service cardinal-ssh.service
+
+rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub

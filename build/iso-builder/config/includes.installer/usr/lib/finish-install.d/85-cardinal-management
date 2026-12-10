@@ -41,5 +41,33 @@ mac="$(cat "/sys/class/net/$iface/address")"
 if ! in-target /usr/local/bin/cardinal-provision installer "$iface" "$mac" "$mode"; then
     db_input critical cardinal/management/error || true
     db_go || true
+    exit 0
 fi
+# Explicitly set the common root/Web administrator secret, with no default.
+while true; do
+    db_set cardinal/management/password ""
+    db_set cardinal/management/password-again ""
+    db_fset cardinal/management/password seen false
+    db_fset cardinal/management/password-again seen false
+    db_input critical cardinal/management/password || true
+    db_input critical cardinal/management/password-again || true
+    db_go || exit 0
+    db_get cardinal/management/password
+    password="$RET"
+    db_get cardinal/management/password-again
+    again="$RET"
+    db_set cardinal/management/password ""
+    db_set cardinal/management/password-again ""
+    RET=""
+    if [ "$password" = "$again" ] && [ -n "$password" ]; then
+        # Direct chroot; no secret on argv, no installer log-output wrapper.
+        if printf '%s\n' "$password" | chroot /target /usr/local/bin/cardinal-management auth-install >/dev/null 2>&1; then
+            unset password again
+            break
+        fi
+    fi
+    unset password again
+    db_input critical cardinal/management/password-error || true
+    db_go || exit 0
+done
 exit 0

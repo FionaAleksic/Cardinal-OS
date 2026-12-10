@@ -28,12 +28,22 @@ def status(state, now):
         "auth-required":"Web interface: set web password locally: sudo cardinal-management auth-setup",
     }.get(reason,"Web interface: waiting for a management IPv4 address or service.")
 
+def ssh_status(state, now):
+    if state.get("ip") and 0<=now-state["updated"]<15:
+        addr=ipaddress.IPv4Address(state["ip"])
+        return f"SSH: ssh root@{addr}"
+    return "SSH: waiting for management and administrator setup."
+
 def main():
     try:
         data=json.loads(STATE.read_text())
         message=status(data,time.time())
     except (OSError,ValueError,TypeError,KeyError):
         message="Web interface: unavailable.\nAfter login: sudo cardinal-management setup"
+    try:
+        message+="\n"+ssh_status(json.loads(Path("/run/cardinal-ssh/status.json").read_text()),time.time())
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        message+="\nSSH: unavailable."
     value=message+"\n\n"
     try:
         if OUT.read_text()==value:
