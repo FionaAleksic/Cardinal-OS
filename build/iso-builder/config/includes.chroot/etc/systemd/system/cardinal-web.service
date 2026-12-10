@@ -1,6 +1,7 @@
 [Unit]
 Description=CARDINAL read-only management preview
-After=network.target cardinal-network-bootstrap.service
+After=network.target cardinal-network-bootstrap.service cardinal-update-recovery.service
+Requires=cardinal-update-recovery.service
 
 [Service]
 Type=simple

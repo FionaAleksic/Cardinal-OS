@@ -98,6 +98,16 @@ class HTTPSIntegrationTest(unittest.TestCase):
                     code,h,b=req("GET","/api/v1/status",cookie=session)
                     self.assertEqual(code,200)
                     self.assertTrue(json.loads(b)["read_only"])
+                    # Update operations require authentication, exact origin and CSRF.
+                    with patch.object(web,"profile_name",return_value="bastion-f200"),patch.object(web,"update_request") as update:
+                        self.assertEqual(req("POST","/update/check",{"csrf":"bad"})[0],403)
+                        self.assertEqual(req("POST","/update/check",{"csrf":"bad"},session)[0],403)
+                        _,stored=srv.sessions.get(session)
+                        self.assertEqual(req("POST","/update/check",{"csrf":stored[1]},session,"https://wrong.example")[0],403)
+                        update.assert_not_called()
+                        self.assertEqual(req("POST","/update/check",{"csrf":stored[1]},session)[0],303)
+                        update.assert_called_once_with(b"C",b"")
+
                     code,h,b=req("GET","/",cookie=session)
                     self.assertEqual(code,200)
                     csrf=re.search(r'name="csrf" value="([^"]+)"',b).group(1)

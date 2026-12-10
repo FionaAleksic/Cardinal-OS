@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Read-only management preview. Never bind an unspecified interface."""
 import argparse
+import struct
+from email import policy
+from email.parser import BytesParser
 import getpass
 import hmac
 import secrets
@@ -98,6 +101,40 @@ def profile_name():
 def version_string():
     return Path("/etc/cardinal/version").read_text().strip()
 
+UPDATE_PAGE="/ui?section=Maintenance&group=File+Manager&page=File+Manager&tab=Firmware+Management"
+UPDATE_MAX=4*1024*1024
+
+def update_request(op,payload=b""):
+    raw=op+payload
+    if len(raw)>UPDATE_MAX+1: raise ValueError("Update package too large")
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
+        conn.settimeout(4)
+        conn.connect("/run/cardinal-update/control.sock")
+        conn.sendall(struct.pack("!I",len(raw))+raw)
+        if conn.recv(2)!=b"OK": raise OSError("Update worker unavailable")
+
+def update_panel(version,csrf):
+    try:
+        state=json.loads(Path("/var/lib/cardinal-update/status.json").read_text())
+    except (OSError,ValueError): state={"state":"idle"}
+    if not isinstance(state,dict): state={"state":"unavailable"}
+    e=lambda v:html.escape(str(v),quote=True)
+    token=f'<input type="hidden" name="csrf" value="{e(csrf)}">'
+    def form(op,label):
+        return f'<form method="post" action="/update/{op}">{token}<button type="submit">{label}</button></form>'
+    info=" · ".join(e(state[k]) for k in ("state","target","message") if k in state)
+    return (f'<section class="panel"><h2>Firmware Status</h2><p>Application version: v{e(version)}</p>'
+        f'<p>Status: {info}</p><p><a href="{e(UPDATE_PAGE)}">Refresh status</a></p>'
+        '<p>Signed application updates only. Boot partitions, kernel and system packages are not replaced. Live changes are temporary.</p></section>'
+        '<section class="panel"><h2>Online Firmware Upgrade</h2><p>Development channel · BASTION F 200 · GitHub Releases</p>'
+        +form("check","Check for Updates")
+        +(form("install","Install Verified Update") if state.get("state")=="available" else "")
+        +'</section><section class="panel"><h2>Local Firmware Upgrade</h2>'
+        f'<form method="post" action="/update/upload" enctype="multipart/form-data">{token}'
+        '<input type="file" name="package" accept=".cup" required><button type="submit">Upload and Install</button></form></section>'
+        '<section class="panel"><h2>Previous Application Version</h2><p>Restore last backed-up application files; settings are retained.</p>'
+        +form("rollback","Rollback")+'</section>')
+
 class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         return ipaddress.IPv4Address(self.client_address[0]) in self.server.network and self.headers.get("Host")==f"{self.server.server_address[0]}:{PORT}"
@@ -142,13 +179,16 @@ class Handler(BaseHTTPRequestHandler):
         else: return self.respond(404,"Unknown page")
         logout=f'<form method="post" action="/logout"><input type="hidden" name="csrf" value="{session[1]}"><button type="submit">Logout (admin)</button></form>'
         data=data.replace("</header>",logout+"</header>",1)
+        if profile=="bastion-f200" and "<!--CARDINAL_FIRMWARE-->" in data:
+            data=data.replace("<!--CARDINAL_FIRMWARE-->",update_panel(args[0],session[1]),1)
         return self.respond(200,data)
 
     def do_POST(self):
         if not self.allowed(): return self.respond(403,"Forbidden")
-        if self.path not in ("/login","/logout"): return self.respond(405,"Not allowed")
+        if self.path not in ("/login","/logout","/update/check","/update/install","/update/upload","/update/rollback"): return self.respond(405,"Not allowed")
         if self.headers.get("Origin")!=f"https://{self.server.server_address[0]}:{PORT}":
             return self.respond(403,"Invalid origin")
+        if self.path.startswith("/update/"): return self.do_update()
         if self.headers.get_content_type()!="application/x-www-form-urlencoded" or self.headers.get("Transfer-Encoding"):
             return self.respond(400,"Invalid form")
         try:
@@ -182,6 +222,42 @@ class Handler(BaseHTTPRequestHandler):
         self.server.sessions.revoke(old)
         token=self.server.sessions.create()
         return self.respond(303,cookie=f"cardinal_session={token}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800",location="/")
+
+    def do_update(self):
+        token,session=self.server.sessions.get(self.headers.get("Cookie"))
+        if not session or profile_name()!="bastion-f200": return self.respond(403,"Forbidden")
+        if self.headers.get("Transfer-Encoding"): return self.respond(400,"Invalid form")
+        op=self.path.rsplit("/",1)[1]
+        try:
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<size<=(UPDATE_MAX+16384 if op=="upload" else 8192): raise ValueError()
+            raw=self.rfile.read(size)
+            if len(raw)!=size: raise ValueError()
+            payload=b""
+            if op=="upload":
+                if self.headers.get_content_type()!="multipart/form-data": raise ValueError()
+                ct=self.headers["Content-Type"]
+                if "\r" in ct or "\n" in ct: raise ValueError()
+                msg=BytesParser(policy=policy.default).parsebytes(b"Content-Type: "+ct.encode("ascii")+b"\r\nMIME-Version: 1.0\r\n\r\n"+raw)
+                if not msg.is_multipart() or msg.defects: raise ValueError()
+                fields={}
+                for part in msg.iter_parts():
+                    name=part.get_param("name",header="content-disposition")
+                    if name not in ("csrf","package") or name in fields or part.is_multipart(): raise ValueError()
+                    fields[name]=part.get_payload(decode=True)
+                if set(fields)!={"csrf","package"}: raise ValueError()
+                csrf=fields["csrf"];payload=fields["package"]
+                if not payload or len(payload)>UPDATE_MAX: raise ValueError()
+            else:
+                if self.headers.get_content_type()!="application/x-www-form-urlencoded": raise ValueError()
+                vals=parse_qs(raw.decode(),strict_parsing=True,max_num_fields=1)
+                if set(vals)!={"csrf"} or len(vals["csrf"])!=1: raise ValueError()
+                csrf=vals["csrf"][0].encode()
+            if not hmac.compare_digest(csrf,session[1].encode()): return self.respond(403,"Invalid session")
+            update_request({"check":b"C","install":b"I","upload":b"U","rollback":b"R"}[op],payload)
+        except (ValueError,UnicodeError,TypeError,KeyError): return self.respond(400,"Invalid update request")
+        except OSError: return self.respond(503,"Update worker busy or unavailable")
+        return self.respond(303,location=UPDATE_PAGE)
 
     def log_message(self,fmt,*args): pass
 

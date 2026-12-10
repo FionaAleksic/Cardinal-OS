@@ -85,3 +85,7 @@
 ## BASTION F 200 v0.1.11-dev
 - Same-origin referrer policy fixes browser login/logout without weakening CSRF checks.
 - OpenSSH management listener on approved NIC and local subnet, default wildcard service masked. Installer/live common password for web admin and Linux root; no factory password. Runtime-generated host keys.
+
+## BASTION F 200 v0.1.12-dev
+- Signed application update packages, version/profile checks, online discovery, local upload, rollback and interrupted-update recovery.
+- Root worker with fixed command protocol, authenticated CSRF-protected web controls; existing management configuration and credentials preserved.

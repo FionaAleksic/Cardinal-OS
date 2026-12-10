@@ -28,6 +28,10 @@ install -Dm755 "$repo/cli/cardinal_console.py" config/includes.chroot/usr/local/
 install -Dm755 "$repo/management/cardinal_management.py" config/includes.chroot/usr/local/bin/cardinal-management
 install -Dm644 "$repo/management/cardinal_management.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_management.py
 install -Dm755 "$repo/management/cardinal_ssh.py" config/includes.chroot/usr/local/bin/cardinal-ssh
+install -Dm755 "$repo/management/cardinal_update.py" config/includes.chroot/usr/local/bin/cardinal-update
+install -Dm644 "$repo/management/cardinal_update.py" config/includes.chroot/usr/local/lib/cardinal/cardinal_update.py
+install -Dm755 "$repo/management/cardinal_update_worker.py" config/includes.chroot/usr/local/bin/cardinal-update-worker
+install -Dm644 "$repo/updates/public.pem" config/includes.chroot/usr/share/cardinal/update-public.pem
 for asset in cardinal_auth.py cardinal_login.py; do
   install -Dm644 "$repo/management/$asset" "config/includes.chroot/usr/local/lib/cardinal/$asset"
 done
@@ -129,12 +133,18 @@ unsquashfs -cat "$squash" usr/local/bin/cardinal-provision | cmp - "$repo/manage
 unsquashfs -cat "$squash" usr/local/lib/cardinal/cardinal_provision.py | cmp - "$repo/management/cardinal_provision.py"
 unsquashfs -cat "$squash" usr/local/bin/cardinal-ssh | cmp - "$repo/management/cardinal_ssh.py"
 unsquashfs -cat "$squash" usr/local/lib/cardinal/cardinal_management.py | cmp - "$repo/management/cardinal_management.py"
-for rel in etc/cardinal/sshd_config etc/systemd/system/cardinal-ssh.service etc/systemd/system/cardinal-network-bootstrap.service etc/default/grub.d/91-cardinal-theme.cfg etc/systemd/system/cardinal-web.service etc/systemd/system/cardinal-banner.service etc/systemd/system/cardinal-banner.timer etc/profile.d/91-cardinal-status.sh; do
+unsquashfs -cat "$squash" usr/local/bin/cardinal-update | cmp - "$repo/management/cardinal_update.py"
+unsquashfs -cat "$squash" usr/local/lib/cardinal/cardinal_update.py | cmp - "$repo/management/cardinal_update.py"
+unsquashfs -cat "$squash" usr/local/bin/cardinal-update-worker | cmp - "$repo/management/cardinal_update_worker.py"
+unsquashfs -cat "$squash" usr/share/cardinal/update-public.pem | cmp - "$repo/updates/public.pem"
+for rel in etc/systemd/system/cardinal-update.service etc/systemd/system/cardinal-update-recovery.service etc/cardinal/sshd_config etc/systemd/system/cardinal-ssh.service etc/systemd/system/cardinal-network-bootstrap.service etc/default/grub.d/91-cardinal-theme.cfg etc/systemd/system/cardinal-web.service etc/systemd/system/cardinal-banner.service etc/systemd/system/cardinal-banner.timer etc/profile.d/91-cardinal-status.sh; do
   unsquashfs -cat "$squash" "$rel" | cmp - "config/includes.chroot/$rel"
 done
 unsquashfs -cat "$squash" usr/share/grub/themes/cardinal/background.png | cmp - "$work/verify/grub.png"
 unsquashfs -ll "$squash" > "$work/verify/squash-files.txt"
 grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-network-bootstrap.service ->' "$work/verify/squash-files.txt"
+grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-update.service ->' "$work/verify/squash-files.txt"
+grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-update-recovery.service ->' "$work/verify/squash-files.txt"
 grep -F 'etc/systemd/system/multi-user.target.wants/cardinal-ssh.service ->' "$work/verify/squash-files.txt"
 grep -F 'etc/systemd/system/ssh.service -> /dev/null' "$work/verify/squash-files.txt"
 grep -F 'etc/systemd/system/ssh.socket -> /dev/null' "$work/verify/squash-files.txt"

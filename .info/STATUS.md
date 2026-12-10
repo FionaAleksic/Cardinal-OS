@@ -92,3 +92,6 @@ Authentication helpers isolated for future upstream integration. No default pass
 
 ## v0.1.11-dev
 Login origin fix and management-bound SSH. User requested root SSH using setup web password. Require at least 12 characters, no fixed friend password. Installer prompts after LAN selection; live first-run existing auth wizard. Changes to Linux root password by design. Actual installation, SSH and browser runtime tests pending. Update system deferred.
+
+## v0.1.12-dev
+User confirmed v0.1.11-dev web login and SSH. Added firmware management for signed application updates. No A/B partitions, OS package/kernel upgrades or installer migrations. ISO required once to bootstrap updater and trust anchor; subsequent compatible application packages use exact base versions. Live changes temporary. Runtime Hyper-V tests pending.

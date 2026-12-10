@@ -122,6 +122,7 @@ def dashboard(version,host,ip,iface,uptime,data):
     return '<div class="dashboard"><aside class="metrics">'+metrics+'</aside><div class="widgets">'+body+'</div></div>'
 
 def content(s,g,p,t,version,host,ip,iface,uptime,data):
+    if s=="Maintenance" and t=="Firmware Management": return "<!--CARDINAL_FIRMWARE-->"
     if s=="Dashboard" and t=="General": return dashboard(version,host,ip,iface,uptime,data)
     if s=="Monitor" and p in ("Port Statistics","Interface Status","Traffic Statistics"):
         return panel(p,port_table(data,iface,p!="Interface Status"))
