@@ -47,3 +47,11 @@ R05 ist keine Anforderung an eine Webshell.
 - Ein Test-Adressobjekt via tatsächlichem HTTPS-Formular gespeichert. Der alte Redirect lieferte HTTP 404; das Objekt war auf der kanonischen Seite sichtbar. Nach Neustart mit anderer Linux-Boot-ID war es weiterhin vorhanden. Das Testobjekt wurde anschließend entfernt. Die Management-IP war eine separate temporäre Laboreinrichtung und wurde nach dem Neustart erneut gesetzt.
 - [Redirect-Fix 4d38614](https://github.com/FionaAleksic/Cardinal-OS/commit/4d3861420fffe4e17597e2b3d7669072e55e30c9) prüft nun den tatsächlichen Zielpfad und den HTTPS-GET im Regressionstest. [Revision 3](https://github.com/FionaAleksic/Cardinal-OS/actions/runs/48739534724) ist ein neuer Build und übernimmt keine installierte Abnahme ohne erneuten Test.
 - Keine Aussagen über einen externen Browser-Test, Weiterleitung nach Firewall-Regeländerung, Ventoy, Hardware oder signiertes CUP/Rollback.
+
+
+### Revision 3: Installer, Management-Adresse und Adressobjekt-Redirect
+
+- [Build 48739534724](https://github.com/FionaAleksic/Cardinal-OS/actions/runs/48739534724), Quellstand 4d3861420fffe4e17597e2b3d7669072e55e30c9, ISO-SHA256 36CC549BFC5CA5C0780595175DB30AF9098F35D2CC4F48897F7DB5D57941AE96.
+- NL0442 Gen2 R03: Offline-Installation auf neuer VHDX, anschließender Start mit leerem DVD-Laufwerk. Die statisch im Installer konfigurierte private Management-Adresse war beim ersten Festplattenstart ohne manuelles Nachsetzen aktiv, keine Default-Route.
+- Authentifizierter HTTPS-Lauf mit lokalem Zertifikatanker und DNS-Namen: Speichern und Löschen eines Test-Adressobjekts führten beide per HTTP 303 auf die kanonische Seite; diese antwortete jeweils HTTP 200. Der neue Eintrag war sichtbar und nach Löschen nicht mehr vorhanden. HTTPS-Logout bestätigt.
+- Dieser Lauf bestätigt die Weiterleitung und statische Erststart-Konfiguration; separate Datenpfad-/Paketprüfung, signierter CUP und Rollback sowie Hardware/Ventoy für den Zielkandidaten sind offen.
