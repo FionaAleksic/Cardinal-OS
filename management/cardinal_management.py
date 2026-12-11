@@ -9,7 +9,7 @@ import hmac
 import secrets
 import ssl
 import tempfile
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlencode
 import sys
 if __package__:
     from . import cardinal_auth as auth, cardinal_login as login
@@ -937,7 +937,7 @@ def zone_panel(csrf,policy=False):
             out+=form("assign",'<label>Custom zone <select name="zone">'+opts+'</select></label><label>Interface <select name="name">'+ports+'</select></label>',"Assign interface")
     return out+'<p><a href="'+e(FIREWALL_PAGE)+'">Security Policy</a></p></section>'
 
-OBJECT_PAGE="/ui?section=Configuration&group=Object&page=Address&tab=Address"
+OBJECT_PAGE="/ui?"+urlencode({"section":"Configuration","group":"Object","page":"Address/Geo IP","tab":"Address"})
 def policy_object_panel(csrf,mode):
     e=lambda v:html.escape(str(v),quote=True)
     try:

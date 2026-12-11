@@ -278,7 +278,17 @@ class HTTPSIntegrationTest(unittest.TestCase):
                             self.assertEqual(req("POST","/network/object-save",obj,session)[0],403)
                             obj["csrf"]=stored[1]
                             self.assertEqual(req("POST","/network/object-save",obj,session,"https://wrong.example")[0],403)
-                            self.assertEqual(req("POST","/network/object-save",obj,session)[0],303)
+                            code,headers,_=req("POST","/network/object-save",obj,session)
+                            self.assertEqual(code,303)
+                            target=dict(headers)["Location"]
+                            from importlib.util import module_from_spec,spec_from_file_location
+                            source=Path(__file__).resolve().parents[1]/"profiles"/"bastion-f200"/"web.py"
+                            spec=spec_from_file_location("test_bastion_object_redirect",source)
+                            variant=module_from_spec(spec)
+                            spec.loader.exec_module(variant)
+                            self.assertEqual(variant.route(target),("Configuration","Object","Address/Geo IP","Address"))
+                            with patch.object(web,"_variant",variant):
+                                self.assertEqual(req("GET",target,cookie=session)[0],200)
                             net.assert_called_once_with({"action":"object-save","name":"Server","kind":"host","value":"192.0.2.5"})
                             net.reset_mock()
                             rule={"csrf":stored[1],"source":"LAN","destination":"DMZ","src":"0.0.0.0/0","dst":"0.0.0.0/0","protocol":"tcp","port":"443","verdict":"allow","log":"no"}
