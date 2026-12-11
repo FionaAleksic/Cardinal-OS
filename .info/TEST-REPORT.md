@@ -24,3 +24,17 @@ Der vorhandene laufende Gast auf NL0442 hängt an hostverbundenen internen Switc
 3. Invaliden Entwurf und fehlgeschlagene Anwendung prüfen. Vorherigen Zustand bzw. deaktivierte Weiterleitung nachweisen; Management darf durch Transitregeln nicht geöffnet werden.
 4. Neustart und persistente Regeln, dann Update-/Rollback im Wegwerf-Gast. Vor Rückkehr Altkonfigurationskompatibilität und Wiederzugriff nachweisen. Nur signierte, für die Quellversion vorgesehene CUPs verwenden.
 5. Pro Lauf Version, Commit, ISO-Hash, Topologie, Soll/Ist, Logbelege und Einschränkungen erfassen. Keine Tests an produktiven Routern oder Netzen. Allgemeiner [Testplan](07-TESTPLAN.md).
+
+
+## v0.1.30-dev: Abnahmebelege nach Kandidat
+
+Die historische FEATURE-MATRIX ist keine Freigabecheckliste und keine
+Fortschrittsquote. LAG (N07) und HA (W09) bleiben Teil der Roadmap.
+R05 ist keine Anforderung an eine Webshell.
+
+| Gate | Quellstand und Artefakt | Beobachtung | Noch offen |
+| --- | --- | --- | --- |
+| F01-F03, Offline-Installation | 965082dd65bab5b03efe6803c20814cacca535c3; ISO-SHA256 2598D951D00A7F65EB55F6487769CB4CA1826ED501B0BC6FFB34FF7188B07056 | NL0442 Gen2, zwei private Switches: offline installiert; zwei NICs im Assistenten sichtbar; ohne ISO von VHDX gestartet und lokal angemeldet | Ventoy, physische NICs und BIOS separat testen. |
+| F01-F03, F18, I01, Revision 2 | 912c8a3e193580ea1708ab3ca0a36529ef4a1dcb; ISO-SHA256 5EF8E8AA42B794356A1472A9501C29B7664F3BCF6616D00C3808D9A46C337BE1; [GitHub Actions](https://github.com/FionaAleksic/Cardinal-OS/actions/runs/48579764894) | Build, Prüfsummen auf FIONA und NL0442 und automatisierte Regeltests bestanden; UEFI-Start und grafischer Installer auf eigenem Testdatenträger begonnen. | Vollständige Installation, HTTPS, Regelwirkung und Persistenz nach Neustart für exakt diese Revision. |
+| R01/R02, Update und Rollback | 912c8a3; isolierte Tests mit Vorgänger und simuliertem Dataplane-Backend | Aktive Regeln von deaktivierten Entwürfen getrennt; Kompatibilitätstests grün. Revision 2 ist ISO-only. | Signierter CUP-Rundlauf am echten System. A/B-Recovery bleibt separat. |
+| F28, Session Monitor | e638b1840cef93fbc5c7a6cdb905377fc47cb8d1; [GitHub Actions](https://github.com/FionaAleksic/Cardinal-OS/actions/runs/48579871102) | Code und 216 lokale Tests bestanden; nicht Bestandteil der Revision-2-ISO. | Reale Conntrack-Daten, authentifizierte UI und ISO-Integration nachweisen. |
